@@ -1,0 +1,22 @@
+# === 编译/打包产物（每次重建都会变，禁止入库，否则 .git 会暴涨） ===
+build/
+staging/
+DerivedData/
+*.app
+
+# === 打包输出（DMG 在 ../产物 独立目录，本就不跟踪；此处双保险） ===
+*.dmg
+
+# === 依赖（本工程无，留作通用防护） ===
+node_modules/
+.swiftpm/
+
+# === 图标中间产物（白名单：不入库） ===
+Resources/AppIcon.iconset/
+Resources/AppIcon_1024*.png
+
+# === 系统/编辑器杂项 ===
+.DS_Store
+*.swp
+*~
+.Trash/

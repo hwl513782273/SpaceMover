@@ -59,21 +59,45 @@ struct UsageSnapshot: Sendable {
 
 // MARK: - 数字与标签格式化
 
+/// token 数值口径：.mb = 1.23B / 456.7M（默认）；.cn = 1.23亿 / 456.7万（2026-09-14 用户要求可手动切换）
+enum TokenUnitStyle {
+    case mb
+    case cn
+}
+
 enum UsageFormat {
-    /// token：70.81亿 / 219.10万 / 968
-    static func human(_ n: Double, decimals: Int = 2) -> String {
-        if n >= 100_000_000 { return String(format: "%.\(decimals)f亿", n / 100_000_000) }
-        if n >= 10_000 { return String(format: "%.\(decimals)f万", n / 10_000) }
-        if n == n.rounded() && n < 10_000 { return "\(Int(n))" }
-        return String(format: "%.2f", n)
+    /// token：默认 xx.x M / x.x B；style 传 .cn 则用 亿/万
+    static func human(_ n: Double, decimals: Int = 2, style: TokenUnitStyle = .mb) -> String {
+        switch style {
+        case .mb:
+            if n >= 1_000_000_000 { return String(format: "%.\(decimals)fB", n / 1_000_000_000) }
+            if n >= 1_000_000 { return String(format: "%.1fM", n / 1_000_000) }
+            if n >= 1_000 { return String(format: "%.1fK", n / 1_000) }
+            if n == n.rounded() { return "\(Int(n))" }
+            return String(format: "%.2f", n)
+        case .cn:
+            if n >= 100_000_000 { return String(format: "%.\(decimals)f亿", n / 100_000_000) }
+            if n >= 10_000 { return String(format: "%.1f万", n / 10_000) }
+            if n == n.rounded() { return "\(Int(n))" }
+            return String(format: "%.2f", n)
+        }
     }
 
-    /// token 图表用更短：3.97亿 / 219万 / 968
-    static func compact(_ n: Double) -> String {
-        if n >= 100_000_000 { return String(format: "%.2f亿", n / 100_000_000) }
-        if n >= 10_000 { return String(format: "%.0f万", n / 10_000) }
-        if n == n.rounded() { return "\(Int(n))" }
-        return String(format: "%.1f", n)
+    /// token 图表轴用更短：默认 1.5B / 500M；.cn 则 15.0亿 / 5000万
+    static func compact(_ n: Double, style: TokenUnitStyle = .mb) -> String {
+        switch style {
+        case .mb:
+            if n >= 1_000_000_000 { return String(format: "%.1fB", n / 1_000_000_000) }
+            if n >= 1_000_000 { return String(format: "%.0fM", n / 1_000_000) }
+            if n >= 1_000 { return String(format: "%.0fK", n / 1_000) }
+            if n == n.rounded() { return "\(Int(n))" }
+            return String(format: "%.1f", n)
+        case .cn:
+            if n >= 100_000_000 { return String(format: "%.2f亿", n / 100_000_000) }
+            if n >= 10_000 { return String(format: "%.0f万", n / 10_000) }
+            if n == n.rounded() { return "\(Int(n))" }
+            return String(format: "%.1f", n)
+        }
     }
 
     /// 积分：10447.90 / 300.5 / 12.3 ；超过 1 万才用万

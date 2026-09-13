@@ -83,6 +83,8 @@ final class UsageViewModel: ObservableObject {
     @Published var span: Span = .last7
     /// 图表的模型筛选（nil = 所有模型；仅 Token 页图表使用）
     @Published var modelFilter: String?
+    /// Token 数值口径：M/B（默认）或中文 亿/万；Token 页图表头可手动切换（2026-09-14 用户要求）
+    @Published var tokenUnit: TokenUnitStyle = .mb
     @Published var scanning = false
     @Published var progressText = ""
     @Published var progressFraction: Double = 0

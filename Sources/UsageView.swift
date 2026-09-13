@@ -39,6 +39,10 @@ struct UsageView: View {
             if let raw = ProcessInfo.processInfo.environment["SM_HOVER"], let index = Int(raw) {
                 hoveredColumn = index
             }
+            // 自检钩子：SM_TOKEN_UNIT=cn 切到中文 亿/万 口径，验证单位切换器
+            if ProcessInfo.processInfo.environment["SM_TOKEN_UNIT"] == "cn" {
+                model.tokenUnit = .cn
+            }
         }
     }
 
@@ -80,12 +84,15 @@ struct UsageView: View {
 
     // MARK: 数值格式化
 
+    /// token 数值口径（M/B 或 亿/万），跟随图表头切换器
+    private var tokenStyle: TokenUnitStyle { model.tokenUnit }
+
     private func value(_ bucket: UsageBucket) -> String {
-        metric == .token ? UsageFormat.human(bucket.total) : UsageFormat.credit(bucket.credit)
+        metric == .token ? UsageFormat.human(bucket.total, style: tokenStyle) : UsageFormat.credit(bucket.credit)
     }
 
     private func compactValue(_ bucket: UsageBucket) -> String {
-        metric == .token ? UsageFormat.compact(bucket.total) : UsageFormat.creditCompact(bucket.credit)
+        metric == .token ? UsageFormat.compact(bucket.total, style: tokenStyle) : UsageFormat.creditCompact(bucket.credit)
     }
 
     // MARK: 汇总带
@@ -144,18 +151,18 @@ struct UsageView: View {
         }
     }
 
-    // 堆叠柱配色（对齐参考截图的绿系）
-    private var cacheColor: Color { Color(red: 0.06, green: 0.62, blue: 0.42) }
-    private var freshColor: Color { Color(red: 0.36, green: 0.82, blue: 0.63) }
-    private var outputColor: Color { Color(red: 0.72, green: 0.89, blue: 0.80) }
+    // 堆叠柱配色（蓝系主色调，2026-09-13 用户拍板：绿系改蓝系，两页统一）
+    private var cacheColor: Color { Color(red: 0.09, green: 0.37, blue: 0.65) }
+    private var freshColor: Color { Color(red: 0.25, green: 0.55, blue: 0.85) }
+    private var outputColor: Color { Color(red: 0.58, green: 0.76, blue: 0.94) }
     private var callsColor: Color { Color(red: 0.45, green: 0.53, blue: 0.65) }
-    /// 积分页按模型堆叠的配色（前 5 个模型 + 「其他」）
+    /// 积分页按模型堆叠的配色（前 5 个模型用蓝系深浅阶 + 「其他」灰，与 Token 页同一风格）
     private let stackPalette: [Color] = [
+        Color(red: 0.04, green: 0.27, blue: 0.52),
         Color(red: 0.09, green: 0.37, blue: 0.65),
-        Color(red: 0.22, green: 0.54, blue: 0.87),
-        Color(red: 0.06, green: 0.62, blue: 0.42),
-        Color(red: 0.94, green: 0.62, blue: 0.15),
-        Color(red: 0.53, green: 0.44, blue: 0.84),
+        Color(red: 0.16, green: 0.46, blue: 0.76),
+        Color(red: 0.28, green: 0.57, blue: 0.87),
+        Color(red: 0.52, green: 0.72, blue: 0.93),
         Color(red: 0.66, green: 0.66, blue: 0.64),
     ]
 
@@ -163,6 +170,9 @@ struct UsageView: View {
     private var tokenChartCard: some View {
         let series = model.contributions(in: model.span, model: model.modelFilter)
         let maxToken = max(1, series.map(\.total).max() ?? 1)
+        // 纵轴刻度：固定每格 500M（2026-09-14 用户拍板，去掉自适应降档）
+        let tokenStep: Double = 500_000_000
+        let tokenAxisMax = max(tokenStep, (maxToken / tokenStep).rounded(.up) * tokenStep)
         let maxCalls = max(1, series.map(\.requests).max() ?? 1)
         let sumToken = series.reduce(0) { $0 + $1.total }
         let sumCalls = series.reduce(0) { $0 + $1.requests }
@@ -171,6 +181,13 @@ struct UsageView: View {
                 Text("每日 Token 构成 · 调用次数")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
+                Picker("", selection: $model.tokenUnit) {
+                    Text("M/B").tag(TokenUnitStyle.mb)
+                    Text("亿/万").tag(TokenUnitStyle.cn)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 110)
                 Picker("", selection: $model.modelFilter) {
                     Text("所有模型").tag(String?.none)
                     ForEach(model.availableModels, id: \.self) { name in
@@ -220,13 +237,13 @@ struct UsageView: View {
                                     VStack(spacing: 0) {
                                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                             .fill(outputColor)
-                                            .frame(height: plotH * CGFloat(c.output) / CGFloat(maxToken))
+                                            .frame(height: plotH * CGFloat(c.output) / CGFloat(tokenAxisMax))
                                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                             .fill(freshColor)
-                                            .frame(height: plotH * CGFloat(c.freshInput) / CGFloat(maxToken))
+                                            .frame(height: plotH * CGFloat(c.freshInput) / CGFloat(tokenAxisMax))
                                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                             .fill(cacheColor)
-                                            .frame(height: plotH * CGFloat(c.cacheRead) / CGFloat(maxToken))
+                                            .frame(height: plotH * CGFloat(c.cacheRead) / CGFloat(tokenAxisMax))
                                     }
                                     .frame(width: barW)
                                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -275,9 +292,9 @@ struct UsageView: View {
                         .frame(height: labelH)
                     }
 
-                    // 左右轴刻度
+                    // 左右轴刻度（左轴按 500M 步进，右轴均分 3 档）
                     HStack(spacing: 0) {
-                        axisTicks(maxValue: maxToken, count: 3, format: { UsageFormat.compact($0) })
+                        axisTicks(axisMax: tokenAxisMax, step: tokenStep, format: { UsageFormat.compact($0, style: tokenStyle) })
                             .frame(width: axisW, height: plotH)
                         Spacer(minLength: 0)
                         axisTicks(maxValue: Double(maxCalls), count: 3, format: { "\(Int(($0).rounded()))" })
@@ -296,7 +313,7 @@ struct UsageView: View {
             }
             .frame(height: 238)
 
-            usageFooter("\(model.span.rawValue)合计 \(UsageFormat.human(sumToken)) Token · \(sumCalls) 次调用")
+            usageFooter("\(model.span.rawValue)合计 \(UsageFormat.human(sumToken, style: tokenStyle)) Token · \(sumCalls) 次调用")
         }
         .usageCard()
     }
@@ -485,6 +502,21 @@ struct UsageView: View {
         )
     }
 
+    /// 固定步进刻度：从 0 到 axisMax，每 step 一格（Token 页左轴 500M 一格用）
+    private func axisTicks(axisMax: Double, step: Double, format: @escaping (Double) -> String) -> some View {
+        let count = max(2, Int(round(axisMax / step)) + 1)
+        return VStack(alignment: .center, spacing: 0) {
+            ForEach(0..<count, id: \.self) { i in
+                let value = axisMax - Double(i) * step
+                Text(format(value))
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .frame(maxHeight: .infinity, alignment: i == 0 ? .top : (i == count - 1 ? .bottom : .center))
+            }
+        }
+    }
+
     private func axisTicks(maxValue: Double, count: Int, format: @escaping (Double) -> String) -> some View {
         VStack(alignment: .center, spacing: 0) {
             ForEach(0..<count, id: \.self) { step in
@@ -524,7 +556,7 @@ struct UsageView: View {
             Circle().fill(color).frame(width: 7, height: 7)
             Text(name).font(.system(size: 10)).foregroundColor(.secondary)
             Spacer()
-            Text("\(UsageFormat.human(value)) Token (\(String(format: "%.1f%%", percent * 100)))")
+            Text("\(UsageFormat.human(value, style: tokenStyle)) Token (\(String(format: "%.1f%%", percent * 100)))")
                 .font(.system(size: 10))
                 .monospacedDigit()
         }
@@ -537,7 +569,7 @@ struct UsageView: View {
             HStack {
                 Text("Token 总量").font(.system(size: 10)).foregroundColor(.secondary)
                 Spacer()
-                Text("\(UsageFormat.human(c.total)) Token")
+                Text("\(UsageFormat.human(c.total, style: tokenStyle)) Token")
                     .font(.system(size: 11, weight: .semibold))
                     .monospacedDigit()
             }
@@ -608,7 +640,7 @@ struct UsageView: View {
     }
 
     private func modelRow(_ row: UsageViewModel.ModelUsageRow) -> some View {
-        let amount = metric == .token ? UsageFormat.human(row.tokens) : UsageFormat.credit(row.credit)
+        let amount = metric == .token ? UsageFormat.human(row.tokens, style: tokenStyle) : UsageFormat.credit(row.credit)
         return HStack(spacing: 10) {
             Text(row.name)
                 .font(.system(size: 11, weight: .medium))
@@ -683,10 +715,10 @@ struct UsageView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             number(Double(bucket.requests), width: 54, digits: 0)
             if metric == .token {
-                number(bucket.input, width: 84)
-                number(bucket.output, width: 84)
-                number(bucket.cacheRead, width: 84)
-                Text(UsageFormat.human(bucket.total))
+                number(bucket.input, width: 84, style: tokenStyle)
+                number(bucket.output, width: 84, style: tokenStyle)
+                number(bucket.cacheRead, width: 84, style: tokenStyle)
+                Text(UsageFormat.human(bucket.total, style: tokenStyle))
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .frame(width: 82, alignment: .trailing)
@@ -699,8 +731,16 @@ struct UsageView: View {
         }
     }
 
-    private func number(_ value: Double, width: CGFloat, digits: Int = 2) -> some View {
-        Text(digits == 0 ? "\(Int(value))" : UsageFormat.human(value, decimals: digits))
+    private func number(_ value: Double, width: CGFloat, digits: Int = 2, style: TokenUnitStyle? = nil) -> some View {
+        let text: String
+        if digits == 0 {
+            text = "\(Int(value))"
+        } else if let style = style {
+            text = UsageFormat.human(value, decimals: digits, style: style)
+        } else {
+            text = UsageFormat.human(value, decimals: digits)
+        }
+        return Text(text)
             .font(.system(size: 11))
             .monospacedDigit()
             .foregroundColor(.secondary)

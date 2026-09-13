@@ -15,10 +15,9 @@ struct AppInfo {
 @main
 struct SpaceMoverApp: App {
     var body: some Scene {
-        WindowGroup("SpaceMover · 工作空间迁移器") {
-            ContentView()
-                .frame(minWidth: 980, minHeight: 720)
-                .preferredColorScheme(.dark)
+        WindowGroup("SpaceMover · 空间迁移器 / 会话续聊") {
+            RootView()
+                .frame(minWidth: 1080, minHeight: 720)
                 .tint(Color(red: 0.28, green: 0.55, blue: 0.95))
         }
     }

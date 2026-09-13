@@ -11,9 +11,11 @@ cp Resources/Info.plist "$BUILD/$APP.app/Contents/Info.plist"
 [ -f Resources/AboutIcon.png ] && cp Resources/AboutIcon.png "$BUILD/$APP.app/Contents/Resources/"
 swiftc -O -target arm64-apple-macosx12.0 \
   -framework SwiftUI -framework AppKit \
+  -lsqlite3 \
   -o "$BUILD/arm64/$APP" Sources/*.swift
 swiftc -O -target x86_64-apple-macosx12.0 \
   -framework SwiftUI -framework AppKit \
+  -lsqlite3 \
   -o "$BUILD/x86_64/$APP" Sources/*.swift
 lipo -create "$BUILD/arm64/$APP" "$BUILD/x86_64/$APP" -output "$BUILD/$APP.app/Contents/MacOS/$APP"
 codesign --force --deep --sign - "$BUILD/$APP.app"

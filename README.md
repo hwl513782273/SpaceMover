@@ -40,9 +40,25 @@
 - **软链保持引用**：真实文件移到目标目录，原位置留软链（symlink），平台与工程的相对/绝对引用无缝衔接。
 - **反迁移（迁回）**：单空间或批量（多选 + 全选已迁移）一键迁回 —— 删软链并真实文件移回原处。
 - **安全机制**：反迁移类操作强制二次确认；所选含已迁移空间时自动禁用「扫描引用」防误触。
-- **原生离线**：SwiftUI 原生实现，离线运行，零遥测、零外部依赖。
+- **会话续聊**：浏览 WorkBuddy 历史对话，跨账号「迁移并继续」；跨电脑可用 `.wbsession` 存档导出/导入。
+- **账号中心**：枚举本机全部 WorkBuddy 账号历史快照，跨账号切换视角；底部「签到 / 旅行日志」记录真实提交（30 天 / 500 条）。
+- **一键签到 · 派猫猫**：逐账号查签到状态、未签自动提交；旅行「派发 / 领奖」按状态机自动推进（idle→depart、arrived→claim）。
+- **Token 用量**：扫描全部转录 jsonl（含 subagents 子代理），mmap + 逐文件增量缓存，秒级出 Token 总量 / 按天趋势 / 按项目分布。
+- **积分用量**：与 Token 用量同源扫描，统计逐请求积分消耗，可与官方 `session_usage` 逐会话对账。
+- **原生离线**：SwiftUI 原生实现，零遥测、零外部依赖（福利签到 / 派猫猫 / 积分查询按需联网调用官方接口）。
 
 > **平台说明 Platform Note：本工具为 macOS 原生应用（SwiftUI + AppKit，打包为 `.app` / `.dmg`），暂无 Windows / Linux 版本。**
+
+### 会话续聊（WorkBuddy）
+
+左侧「对话」页会读取本机 `~/.workbuddy/workbuddy.db`，列出历史对话（可按标题 / 目录搜索，可按账号筛选）：
+
+- **同机跨账号续聊**：选中对话 → 「迁移并继续」，把该对话迁移到当前登录账号后续聊，**不切换登录账号**。
+- **安全机制**：写库前自动停止 WorkBuddy、checkpoint WAL、创建数据库备份（`~/.workbuddy/migrate_backups`，权限 `0600`，保留最近 5 份）；事务内只改所选对话，失败自动回滚。
+- **跨电脑续聊**：任意对话可「导出存档」为 `.wbsession`（会话记录 + 对话正文 + 校验和）；在另一台电脑用「导入存档」还原到当前账号。冲突时**保留本机版本、不覆盖**。
+- **终端续聊**：一键用 WorkBuddy 自带 CLI `codebuddy --resume` 在终端继续该对话。
+
+> 本功能只读写本机数据，不联网、不上传对话内容。
 
 ### 快速开始
 
@@ -61,17 +77,17 @@ bash build.sh
 
 ```
 bash make_dmg.sh
-# 产物名遵循命名格式：12-SpaceMover-1.1.1-universal.dmg
+# 产物名遵循命名格式：12-SpaceMover-1.3.0-universal.dmg
 ```
 
 ### macOS 版本选择
 
-- **Apple Silicon（M1 及更新）— 推荐**：下载 `12-SpaceMover-1.1.1-universal.dmg`（universal 双架构，同时支持 Intel）。
-- **Intel Mac（含老系统）**：同样下载 `12-SpaceMover-1.1.1-universal.dmg`（universal 已含 x86_64）。
+- **Apple Silicon（M1 及更新）— 推荐**：下载 `12-SpaceMover-1.3.0-universal.dmg`（universal 双架构，同时支持 Intel）。
+- **Intel Mac（含老系统）**：同样下载 `12-SpaceMover-1.3.0-universal.dmg`（universal 已含 x86_64）。
 
 > 各档 DMG 均为 ad-hoc 签名、**未公证（notarized）**，首次打开请右键「打开」放行 Gatekeeper；源码零改动，同一套代码构建。
 
-> 仓库「发行版 / Releases」的命名格式为：`支持最低版本-{软件英文名}-版本-架构`（如 `12-SpaceMover-1.1.1-universal.dmg`）。第一段数字为该包实际支持的最低 macOS 版本号。
+> 仓库「发行版 / Releases」的命名格式为：`支持最低版本-{软件英文名}-版本-架构`（如 `12-SpaceMover-1.3.0-universal.dmg`）。第一段数字为该包实际支持的最低 macOS 版本号。
 
 ### 支持的功能
 
@@ -83,6 +99,10 @@ bash make_dmg.sh
 | 反迁移 | 单空间迁回 | 删软链 + 真实文件移回原处，恢复至迁移前状态 |
 | 反迁移 | 批量迁回 | 多选 + 全选已迁移空间，批量迁回，单条失败不中断其余 |
 | 浏览 | 空间探查 | 按大小 / 未迁移降序排序，列表可滚动 |
+| 会话 | 历史对话浏览 | 读取本地 workbuddy.db，按标题 / 目录搜索、按账号筛选 |
+| 会话 | 跨账号迁移续聊 | 只改元数据、事务保护、失败回滚、备份保留 5 份 |
+| 福利 | 一键签到 / 派猫猫 | 逐账号自动推进状态机，真实提交写本地日志 |
+| 统计 | Token / 积分用量 | 全量转录 jsonl 扫描（含子代理），增量缓存秒级重扫 |
 
 ### 差异化亮点
 
@@ -107,9 +127,25 @@ bash make_dmg.sh
 - **One-click unmigrate**: the exact inverse of migration — restore a space to its pre-migration state.
 - **Batch with peace of mind**: multi-select + "select all migrated", unmigrate in bulk; the unrelated safety gate is auto-disabled.
 - **Confirmation required**: every irreversible file move is guarded by a confirmation dialog.
-- **Native & offline**: SwiftUI native, no background upload, no telemetry.
+- **Session resume**: browse WorkBuddy history and "migrate & continue" across accounts; move sessions between Macs with `.wbsession` archives.
+- **Account center**: enumerate all local WorkBuddy account snapshots; check-in / travel logs record real submissions (30 days / 500 entries).
+- **Check-in & buddy travel**: per-account daily check-in and travel depart/claim driven by a state machine.
+- **Token usage**: scans all transcript jsonl files (subagents included) with mmap + per-file incremental caching — seconds even on 1 GB+.
+- **Credit usage**: same scan pipeline, per-request credit consumption, reconcilable with the official `session_usage` table.
+- **Native & offline**: SwiftUI native, no background upload, no telemetry (benefits features call official APIs on demand).
 
 > **Platform Note: this is a native macOS app (SwiftUI + AppKit, packaged as `.app` / `.dmg`). There is no Windows / Linux build.**
+
+### Session resume (WorkBuddy)
+
+The **对话 / Sessions** tab reads your local `~/.workbuddy/workbuddy.db` and lists history (searchable by title or directory, filterable by account):
+
+- **Same-Mac, cross-account resume**: pick a conversation → "迁移并继续" migrates that single conversation to the currently signed-in account and continues it — **without switching the signed-in account**.
+- **Safety**: stops WorkBuddy, checkpoints the WAL, and creates a full DB backup (`~/.workbuddy/migrate_backups`, mode `0600`, keeps the latest 5) before writing; the update runs in a transaction and rolls back on failure.
+- **Cross-Mac resume**: export any conversation to a `.wbsession` archive (row + messages + checksum) and import it on the other Mac into the current account. Conflicts keep the local copy — **nothing is overwritten**.
+- **Terminal resume**: continue a conversation in Terminal via WorkBuddy's own CLI `codebuddy --resume`.
+
+> Local-only: no network access, no conversation content is uploaded.
 
 ### Quick start
 
@@ -128,17 +164,17 @@ Package the DMG (requires the built-in `hdiutil`):
 
 ```
 bash make_dmg.sh
-# output follows the naming format: 12-SpaceMover-1.1.1-universal.dmg
+# output follows the naming format: 12-SpaceMover-1.3.0-universal.dmg
 ```
 
 ### Choose a macOS build
 
-- **Apple Silicon (M1 and newer) — Recommended**: download `12-SpaceMover-1.1.1-universal.dmg` (universal, also supports Intel).
-- **Intel Mac (including older systems)**: download `12-SpaceMover-1.1.1-universal.dmg` (universal already includes x86_64).
+- **Apple Silicon (M1 and newer) — Recommended**: download `12-SpaceMover-1.3.0-universal.dmg` (universal, also supports Intel).
+- **Intel Mac (including older systems)**: download `12-SpaceMover-1.3.0-universal.dmg` (universal already includes x86_64).
 
 > All DMGs are ad-hoc signed and **not notarized**. Right-click → Open on first launch to pass Gatekeeper. Built from the same source with zero modification.
 
-> Release naming format: `minimum-macOS-version-{软件英文名}-version-arch` (e.g. `12-SpaceMover-1.1.1-universal.dmg`).
+> Release naming format: `minimum-macOS-version-{软件英文名}-version-arch` (e.g. `12-SpaceMover-1.3.0-universal.dmg`).
 
 ### Supported features
 

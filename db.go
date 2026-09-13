@@ -108,15 +108,19 @@ func (a *App) GetAccounts() ([]Account, error) {
 		if err := rows.Scan(&id, &count, &last); err != nil {
 			continue
 		}
+		// 昵称：当前账号优先用 auth 里的真实昵称；其余用脱敏 ID 兜底（绝不显示完整 UID）
+		nickname := MaskID(id)
+		if id == uid && curName != "" {
+			nickname = curName
+		}
 		out = append(out, Account{
 			ID:           id,
 			MaskedID:     MaskID(id),
-			Nickname:     id, // Windows 版后续接备注名存储；先显示 uid 前缀兜底
+			Nickname:     nickname,
 			SessionCount: count,
 			LastActivity: fmtTime(last),
 			IsCurrent:    id == uid,
 		})
-		_ = curName
 	}
 	return out, nil
 }

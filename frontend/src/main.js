@@ -186,15 +186,30 @@ async function renderUsage(body, metric) {
     drawUsage(body);
 }
 
+function localKey(d) {
+    const p = (x) => String(x).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
 function rangeDays() {
     const days = state.usage?.days || [];
+    const byKey = {};
+    days.forEach((d) => { byKey[d.key] = d; });
+    const empty = (k) => ({ key: k, requests: 0, input: 0, output: 0, cacheRead: 0, total: 0, credit: 0 });
     const now = new Date();
-    const key = (d) => d.toISOString().slice(0, 10);
-    if (state.usageRange === '今天') return days.filter((d) => d.key === key(now));
+    if (state.usageRange === '今天') {
+        const k = localKey(now);
+        return [byKey[k] || empty(k)];
+    }
     const span = state.usageRange === '近7天' ? 7 : 30;
-    const from = new Date(now); from.setDate(now.getDate() - (span - 1));
-    const fromKey = key(from);
-    return days.filter((d) => d.key >= fromKey);
+    const out = [];
+    for (let i = span - 1; i >= 0; i--) {
+        const d = new Date(now);
+        d.setDate(now.getDate() - i);
+        const k = localKey(d);
+        out.push(byKey[k] || empty(k));  // 补零：没数据的天也占一格，横轴连续
+    }
+    return out;
 }
 
 function drawUsage(body) {
@@ -279,9 +294,12 @@ function drawChart(days, isToken) {
             <span><i class="dot" style="background:${color.output}"></i>输出</span>
             <span><i class="dot" style="background:${color.line};border-radius:0;height:2px;width:14px;vertical-align:2px"></i>调用次数（虚线·右轴）</span>`;
         maxVal = Math.max(1, ...days.map((d) => d.total));
-        const axisMax = Math.max(1e8, Math.ceil(maxVal / 1e8) * 1e8);
+        // 100M 起步（与 Mac 版同口径）；轴很大时刻度翻倍到最多 ~12 档，避免标签挤成一团
+        let step = 1e8;
+        while (maxVal / step > 12) step *= 2;
+        const axisMax = Math.max(step, Math.ceil(maxVal / step) * step);
         const grid = [];
-        for (let v = 0; v <= axisMax + 1; v += 1e8) grid.push(v);
+        for (let v = 0; v <= axisMax + 1; v += step) grid.push(v);
         const y = (v) => plotH * (1 - v / axisMax);
         days.forEach((d, i) => {
             const x = axisW + cw * i + cw * 0.225;
@@ -307,11 +325,14 @@ function drawChart(days, isToken) {
         const ticks = grid.map((v) => `
             <text x="${axisW - 5}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#9a978f">${fmtTokenCompact(v)}</text>
             <line x1="${axisW}" x2="${W - axisW}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,0.05)"/>`).join('');
+        // 右轴：调用次数三档刻度（与 Mac 版同款）
+        const rightTicks = [0, Math.round(maxCalls / 2), maxCalls].map((v) =>
+            `<text x="${W - axisW + 5}" y="${plotH * (1 - v / maxCalls) + 4}" font-size="10" fill="#9a978f">${v}</text>`).join('');
         const labels = days.map((d, i) => {
             const k = d.key.slice(5).replace('-', '/');
             return `<text x="${axisW + cw * (i + 0.5)}" y="${plotH + 13}" text-anchor="middle" font-size="9" fill="#9a978f">${k}</text>`;
         }).join('');
-        $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%">${ticks}${seriesHTML}${labels}</svg>`;
+        $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%">${ticks}${rightTicks}${seriesHTML}${labels}</svg>`;
         return;
     }
 

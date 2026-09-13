@@ -149,6 +149,15 @@ struct UsageView: View {
     private var freshColor: Color { Color(red: 0.36, green: 0.82, blue: 0.63) }
     private var outputColor: Color { Color(red: 0.72, green: 0.89, blue: 0.80) }
     private var callsColor: Color { Color(red: 0.45, green: 0.53, blue: 0.65) }
+    /// 积分页按模型堆叠的配色（前 5 个模型 + 「其他」）
+    private let stackPalette: [Color] = [
+        Color(red: 0.09, green: 0.37, blue: 0.65),
+        Color(red: 0.22, green: 0.54, blue: 0.87),
+        Color(red: 0.06, green: 0.62, blue: 0.42),
+        Color(red: 0.94, green: 0.62, blue: 0.15),
+        Color(red: 0.53, green: 0.44, blue: 0.84),
+        Color(red: 0.66, green: 0.66, blue: 0.64),
+    ]
 
     /// Token 页：绿系堆叠柱（每日 Token 构成）+ 虚线调用次数（右轴）+ 悬停明细气泡
     private var tokenChartCard: some View {
@@ -292,18 +301,36 @@ struct UsageView: View {
         .usageCard()
     }
 
-    /// 积分页：保持单色柱（积分没有输入/输出构成），共用底部合计行
+    /// 积分页：与 Token 页同款布局 —— 按模型堆叠柱（前 5 + 其他）+ 虚线调用次数（右轴）+ 悬停气泡
     private var creditChartCard: some View {
-        let series = model.allBuckets(for: metric)
-        let maxValue = max(1, series.map(\.total).max() ?? 1)
-        let highlight = model.currentBucketKey
-        let sumCredit = series.reduce(0) { $0 + $1.credit }
+        let series = model.creditContributions(in: model.span, model: model.modelFilter)
+        let maxCredit = max(1, series.map(\.total).max() ?? 1)
+        let maxCalls = max(1, series.map(\.requests).max() ?? 1)
+        let sumCredit = series.reduce(0) { $0 + $1.total }
         let sumCalls = series.reduce(0) { $0 + $1.requests }
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Text("每日积分消耗")
+        // 图例：按首次出现顺序（= 排名序），「其他」固定在最后
+        var legendNames: [String] = []
+        for day in series {
+            for segment in day.segments where !legendNames.contains(segment.name) {
+                legendNames.append(segment.name)
+            }
+        }
+        func segmentColor(_ name: String) -> Color {
+            name == "其他" ? stackPalette[stackPalette.count - 1] : stackPalette[min(legendNames.firstIndex(of: name) ?? 0, stackPalette.count - 2)]
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("每日积分构成 · 调用次数")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
+                Picker("", selection: $model.modelFilter) {
+                    Text("所有模型").tag(String?.none)
+                    ForEach(model.availableModels, id: \.self) { name in
+                        Text(name).tag(String?.some(name))
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(width: 190)
                 Picker("", selection: $model.span) {
                     ForEach(UsageViewModel.Span.allCases) { span in
                         Text(span.rawValue).tag(span)
@@ -314,32 +341,148 @@ struct UsageView: View {
                 .frame(width: 220)
             }
 
+            HStack(spacing: 14) {
+                ForEach(legendNames, id: \.self) { name in
+                    legendDot(segmentColor(name), name)
+                }
+                legendLine(callsColor, "调用次数")
+                Spacer()
+                Text("左轴: 积分 · 右轴: 调用次数")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+
             GeometryReader { geo in
-                HStack(alignment: .bottom, spacing: 6) {
-                    ForEach(series) { bucket in
-                        VStack(spacing: 3) {
-                            Text(compactValue(bucket))
-                                .font(.system(size: 9))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(bucket.key == highlight ? Color.orange : OpenUsageColors.blue)
-                                .frame(height: max(2, (geo.size.height - 46) * CGFloat(bucket.total) / CGFloat(maxValue)))
-                            Text(UsageFormat.shortKey(bucket.key))
-                                .font(.system(size: 9))
-                                .foregroundColor(bucket.key == highlight ? .orange : .secondary)
-                                .lineLimit(1)
+                let width = geo.size.width
+                let totalHeight = geo.size.height
+                let axisW: CGFloat = 46
+                let labelH: CGFloat = 16
+                let plotH = totalHeight - labelH
+                let plotW = width - axisW * 2
+                let n = max(1, series.count)
+                let cw = plotW / CGFloat(n)
+
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: 0) {
+                        ZStack {
+                            HStack(alignment: .bottom, spacing: 0) {
+                                ForEach(series.indices, id: \.self) { i in
+                                    let day = series[i]
+                                    let barW = min(30, cw * 0.55)
+                                    VStack(spacing: 0) {
+                                        ForEach(day.segments) { segment in
+                                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                                .fill(segmentColor(segment.name))
+                                                .frame(height: plotH * CGFloat(segment.value) / CGFloat(maxCredit))
+                                        }
+                                    }
+                                    .frame(width: barW)
+                                    .frame(maxHeight: .infinity, alignment: .bottom)
+                                    .frame(width: cw, height: plotH, alignment: .bottom)
+                                    .contentShape(Rectangle())
+                                    .onHover { inside in
+                                        if inside {
+                                            hoveredColumn = i
+                                        } else if hoveredColumn == i {
+                                            hoveredColumn = nil
+                                        }
+                                    }
+                                }
+                            }
+                            Canvas { context, size in
+                                guard series.count > 1 else { return }
+                                var path = Path()
+                                for (i, day) in series.enumerated() {
+                                    let x = size.width * (CGFloat(i) + 0.5) / CGFloat(series.count)
+                                    let y = size.height * (1 - CGFloat(day.requests) / CGFloat(maxCalls))
+                                    if i == 0 {
+                                        path.move(to: CGPoint(x: x, y: y))
+                                    } else {
+                                        path.addLine(to: CGPoint(x: x, y: y))
+                                    }
+                                }
+                                context.stroke(
+                                    path,
+                                    with: .color(callsColor),
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                                )
+                            }
+                            .allowsHitTesting(false)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(height: plotH)
+
+                        HStack(spacing: 0) {
+                            ForEach(series) { day in
+                                Text(UsageFormat.shortKey(day.key))
+                                    .font(.system(size: 9))
+                                    .foregroundColor(day.key == model.currentBucketKey ? .orange : .secondary)
+                                    .lineLimit(1)
+                                    .frame(width: cw)
+                            }
+                        }
+                        .frame(height: labelH)
+                    }
+
+                    HStack(spacing: 0) {
+                        axisTicks(maxValue: maxCredit, count: 3, format: { UsageFormat.creditCompact($0) })
+                            .frame(width: axisW, height: plotH)
+                        Spacer(minLength: 0)
+                        axisTicks(maxValue: Double(maxCalls), count: 3, format: { "\(Int(($0).rounded()))" })
+                            .frame(width: axisW, height: plotH)
+                    }
+                    .allowsHitTesting(false)
+
+                    if let i = hoveredColumn, i < series.count {
+                        let cx = axisW + cw * (CGFloat(i) + 0.5)
+                        creditTooltip(series[i], segmentColor: segmentColor)
+                            .offset(x: min(max(2, cx - 108), max(2, width - 224)), y: 2)
+                            .zIndex(10)
                     }
                 }
             }
-            .frame(height: 172)
+            .frame(height: 238)
 
             usageFooter("\(model.span.rawValue)合计 \(UsageFormat.credit(sumCredit)) 积分 · \(sumCalls) 次调用")
         }
         .usageCard()
+    }
+
+    private func creditTooltip(_ day: UsageViewModel.CreditDay, segmentColor: @escaping (String) -> Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(UsageFormat.longKey(day.key))
+                .font(.system(size: 12, weight: .medium))
+            HStack {
+                Text("积分总量").font(.system(size: 10)).foregroundColor(.secondary)
+                Spacer()
+                Text(UsageFormat.credit(day.total))
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+            }
+            Divider().opacity(0.35)
+            ForEach(day.segments) { segment in
+                HStack(spacing: 5) {
+                    Circle().fill(segmentColor(segment.name)).frame(width: 7, height: 7)
+                    Text(segment.name).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(1)
+                    Spacer()
+                    Text("\(UsageFormat.credit(segment.value)) (\(String(format: "%.1f%%", day.total > 0 ? segment.value / day.total * 100 : 0)))")
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                }
+            }
+            Divider().opacity(0.35)
+            HStack {
+                Text("调用次数").font(.system(size: 10)).foregroundColor(.secondary)
+                Spacer()
+                Text("\(day.requests) 次").font(.system(size: 10)).monospacedDigit()
+            }
+        }
+        .padding(10)
+        .frame(width: 216, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+        )
     }
 
     private func axisTicks(maxValue: Double, count: Int, format: @escaping (Double) -> String) -> some View {

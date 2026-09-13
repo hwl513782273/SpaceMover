@@ -64,6 +64,21 @@ final class UsageViewModel: ObservableObject {
         var id: String { key }
     }
 
+    /// 单日积分构成（按模型堆叠：范围内积分前 5 的模型 + 其他）
+    struct CreditSegment: Identifiable {
+        var name: String
+        var value: Double
+        var id: String { name }
+    }
+
+    struct CreditDay: Identifiable {
+        var key: String
+        var requests: Int
+        var total: Double
+        var segments: [CreditSegment]
+        var id: String { key }
+    }
+
     @Published var snapshot: UsageSnapshot?
     @Published var span: Span = .last7
     /// 图表的模型筛选（nil = 所有模型；仅 Token 页图表使用）
@@ -278,6 +293,66 @@ final class UsageViewModel: ObservableObject {
                 requests: bucket?.requests ?? 0,
                 total: bucket?.total ?? 0
             )
+        }
+    }
+
+    /// 每日积分构成（按模型堆叠），按范围补零；可按单模型过滤
+    func creditContributions(in range: Span, model name: String?) -> [CreditDay] {
+        let keys = Self.dayKeysBack(range.rangeDays)
+        let modelDays = snapshot?.modelDays ?? [:]
+
+        func rowOf(_ model: String, _ key: String) -> (requests: Int, credit: Double) {
+            let row = modelDays[model]?[key] ?? []
+            return (Int(row.count > 0 ? row[0] : 0), row.count > 2 ? row[2] : 0)
+        }
+
+        if let name {
+            return keys.map { key in
+                let r = rowOf(name, key)
+                return CreditDay(
+                    key: key,
+                    requests: r.requests,
+                    total: r.credit,
+                    segments: r.credit > 0 ? [CreditSegment(name: name, value: r.credit)] : []
+                )
+            }
+        }
+
+        // 排名：范围内积分前 5 的模型，其余归「其他」
+        let totals = modelDays
+            .map { model, days -> (String, Double) in
+                let sum = keys.reduce(0.0) { acc, key in
+                    let row = days[key] ?? []
+                    return acc + (row.count > 2 ? row[2] : 0)
+                }
+                return (model, sum)
+            }
+            .sorted { $0.1 > $1.1 }
+        let top = totals.prefix(5).map(\.0)
+        let topSet = Set(top)
+        let rest = Set(modelDays.keys).subtracting(topSet)
+
+        return keys.map { key in
+            var segments: [CreditSegment] = []
+            var total = 0.0
+            var requests = 0
+            for model in top {
+                let r = rowOf(model, key)
+                if r.credit > 0 { segments.append(CreditSegment(name: model, value: r.credit)) }
+                total += r.credit
+                requests += r.requests
+            }
+            var otherCredit = 0.0
+            var otherRequests = 0
+            for model in rest {
+                let r = rowOf(model, key)
+                otherCredit += r.credit
+                otherRequests += r.requests
+            }
+            if otherCredit > 0 { segments.append(CreditSegment(name: "其他", value: otherCredit)) }
+            total += otherCredit
+            requests += otherRequests
+            return CreditDay(key: key, requests: requests, total: total, segments: segments)
         }
     }
 

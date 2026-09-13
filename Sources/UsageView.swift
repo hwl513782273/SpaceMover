@@ -170,8 +170,8 @@ struct UsageView: View {
     private var tokenChartCard: some View {
         let series = model.contributions(in: model.span, model: model.modelFilter)
         let maxToken = max(1, series.map(\.total).max() ?? 1)
-        // 纵轴刻度：固定每格 500M（2026-09-14 用户拍板，去掉自适应降档）
-        let tokenStep: Double = 500_000_000
+        // 纵轴刻度：固定每格 100M（2026-09-14 用户拍板，从 500M 降为 100M；轴顶取 100M 整数倍）
+        let tokenStep: Double = 100_000_000
         let tokenAxisMax = max(tokenStep, (maxToken / tokenStep).rounded(.up) * tokenStep)
         let maxCalls = max(1, series.map(\.requests).max() ?? 1)
         let sumToken = series.reduce(0) { $0 + $1.total }

@@ -290,7 +290,7 @@ struct AccountsView: View {
                 Text("\(account.sessionCount) 个对话 · 上次使用 \(DisplayFormat.relativeDate(account.lastActivity))")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
-                Text(account.id)
+                Text(maskedID(account.id))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(.secondary.opacity(0.7))
                     .lineLimit(1)
@@ -660,7 +660,7 @@ private struct RenameAccountSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { commit() }
 
-            Text(account.id)
+            Text(maskedID(account.id))
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(.secondary.opacity(0.7))
                 .lineLimit(1)
@@ -950,4 +950,11 @@ private struct SwitchAccountSheet: View {
     private func close() {
         presentationMode.wrappedValue.dismiss()
     }
+}
+
+// MARK: - 识别码脱敏（2026-09-14 用户要求：前 5 + ***** + 后 5，完整 UID 走「⋯ → 复制 UID」）
+
+fileprivate func maskedID(_ id: String) -> String {
+    guard id.count > 10 else { return id }
+    return id.prefix(5) + "*****" + id.suffix(5)
 }

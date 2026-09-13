@@ -294,6 +294,19 @@ function drawChart(days, isToken) {
     const plotH = H - labelH, plotW = W - axisW * 2;
     const n = Math.max(1, days.length);
     const cw = plotW / n;
+    // 日期标签抽稀：30 天档每隔 5 天画一个、7 天档每隔 2 天，避免挤成一团（末位日期始终显示）
+    const dayLabels = (keys) => {
+        const total = keys.length;
+        const step = total > 16 ? 5 : (total > 9 ? 2 : 1);
+        let out = '';
+        keys.forEach((k, i) => {
+            if (i % step !== 0 && i !== total - 1) return;
+            out += `<text x="${axisW + cw * (i + 0.5)}" y="${plotH + 13}" text-anchor="middle" font-size="9" fill="#9a978f">${k.slice(5).replace('-', '/')}</text>`;
+        });
+        return out;
+    };
+    // 柱子在槽内严格居中：x + bw/2 == 槽中心（修 wip3 的 0.225cw + bw/2 偏左问题）
+    const barX = (i, bw) => axisW + cw * i + (cw - bw) / 2;
 
     const color = {
         cache: '#175FA5', fresh: '#408CD9', output: '#94C2F0', line: '#7387A6',
@@ -319,8 +332,8 @@ function drawChart(days, isToken) {
         for (let v = 0; v <= axisMax + 1; v += step) grid.push(v);
         const y = (v) => plotH * (1 - v / axisMax);
         days.forEach((d, i) => {
-            const x = axisW + cw * i + cw * 0.225;
             const bw = Math.min(30, cw * 0.55);
+            const x = barX(i, bw);
             const cache = Math.min(d.cacheRead, d.total);
             const fresh = Math.max(0, d.input - d.cacheRead);
             const out = d.output;
@@ -345,10 +358,7 @@ function drawChart(days, isToken) {
         // 右轴：调用次数三档刻度（与 Mac 版同款）
         const rightTicks = [0, Math.round(maxCalls / 2), maxCalls].map((v) =>
             `<text x="${W - axisW + 5}" y="${plotH * (1 - v / maxCalls) + 4}" font-size="10" fill="#9a978f">${v}</text>`).join('');
-        const labels = days.map((d, i) => {
-            const k = d.key.slice(5).replace('-', '/');
-            return `<text x="${axisW + cw * (i + 0.5)}" y="${plotH + 13}" text-anchor="middle" font-size="9" fill="#9a978f">${k}</text>`;
-        }).join('');
+        const labels = dayLabels(days.map((d) => d.key));
         $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%">${ticks}${rightTicks}${seriesHTML}${labels}</svg>`;
         return;
     }
@@ -368,8 +378,8 @@ function drawChart(days, isToken) {
     legend = top5.map((m, i) => `<span><i class="dot" style="background:${color.palette[Math.min(i, 4)]}"></i>${esc(m)}</span>`).join('') +
         `<span><i class="dot" style="background:${color.other}"></i>其他</span>`;
     perDay.forEach((p, i) => {
-        const x = axisW + cw * i + cw * 0.225;
         const bw = Math.min(30, cw * 0.55);
+        const x = barX(i, bw);
         let cy = plotH;
         p.segs.forEach((s) => {
             const h = plotH * (s.v / maxVal);
@@ -391,8 +401,7 @@ function drawChart(days, isToken) {
         return `<text x="${axisW - 5}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#9a978f">${fmtCreditCompact(v)}</text>
             <line x1="${axisW}" x2="${W - axisW}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,0.05)"/>`;
     }).join('');
-    const labels = perDay.map((p, i) =>
-        `<text x="${axisW + cw * (i + 0.5)}" y="${plotH + 13}" text-anchor="middle" font-size="9" fill="#9a978f">${p.key.slice(5).replace('-', '/')}</text>`).join('');
+    const labels = dayLabels(perDay.map((p) => p.key));
     $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%">${ticks}${seriesHTML}${labels}</svg>`;
     $('legend').innerHTML = legend;
 }

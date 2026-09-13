@@ -53,6 +53,8 @@ struct UsageSnapshot: Sendable {
     var days: [UsageBucket]
     /// 积分逐日序列（key 与 days 一致）
     var creditDays: [UsageBucket]
+    /// 按模型分类：模型名 → dayKey → [0]=请求数 [1]=token [2]=积分
+    var modelDays: [String: [String: [Double]]] = [:]
 }
 
 // MARK: - 数字与标签格式化
@@ -160,6 +162,9 @@ enum UsageScan {
     /// dayKey → 7 槽小计（见文件头注释）
     typealias DayNumbers = [String: [Double]]
 
+    /// 模型名 → dayKey → [0]=请求数 [1]=token [2]=积分
+    typealias ModelNumbers = [String: [String: [Double]]]
+
     /// 单线程使用（scan 内），所以静态 formatter 是安全的
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -175,6 +180,7 @@ enum UsageScan {
         var size: Int64
         var mtime: Double
         var days: DayNumbers
+        var models: ModelNumbers = [:]
     }
 
     struct ScanResult: Sendable {
@@ -185,6 +191,7 @@ enum UsageScan {
         var reusedFiles: Int
         var days: [UsageBucket]
         var creditDays: [UsageBucket]
+        var modelDays: ModelNumbers
         var files: [String: FileCacheEntry]
     }
 
@@ -220,6 +227,7 @@ enum UsageScan {
         var newFiles: [String: FileCacheEntry] = [:]
         var tokenDays: DayNumbers = [:]
         var creditDays: DayNumbers = [:]
+        var modelDays: ModelNumbers = [:]
         var hitCount = 0
         var parsed = 0
         var reused = 0
@@ -238,7 +246,8 @@ enum UsageScan {
             if progress?.isCancelled == true {
                 return ScanResult(
                     generatedAt: Date(), fileCount: files.count, hitCount: hitCount,
-                    parsedFiles: parsed, reusedFiles: reused, days: [], creditDays: [], files: [:]
+                    parsedFiles: parsed, reusedFiles: reused,
+                    days: [], creditDays: [], modelDays: [:], files: [:]
                 )
             }
             let path = file.path
@@ -253,7 +262,10 @@ enum UsageScan {
                 entryHits = Int(old.days.values.reduce(0) { $0 + $1[0] })
                 reused += 1
             } else if let prints, let parsedResult = parse(file: file) {
-                entry = FileCacheEntry(size: prints.size, mtime: prints.mtime, days: parsedResult.days)
+                entry = FileCacheEntry(
+                    size: prints.size, mtime: prints.mtime,
+                    days: parsedResult.days, models: parsedResult.models
+                )
                 entryHits = parsedResult.hits
                 parsed += 1
             }
@@ -263,6 +275,7 @@ enum UsageScan {
                 newFiles[path] = entry
                 merge(entry.days, into: &tokenDays)
                 merge(entry.days, into: &creditDays, creditOnly: true)
+                merge(entry.models, into: &modelDays)
             }
 
             doneBytes += sizes[index]
@@ -278,6 +291,7 @@ enum UsageScan {
             reusedFiles: reused,
             days: buckets(from: tokenDays, credit: false),
             creditDays: buckets(from: creditDays, credit: true),
+            modelDays: modelDays,
             files: newFiles
         )
     }
@@ -292,6 +306,19 @@ enum UsageScan {
                 for i in 0..<7 { acc[i] += row[i] }
             }
             target[key] = acc
+        }
+    }
+
+    /// 按模型合并：[0]=请求数 [1]=token [2]=积分
+    private static func merge(_ source: ModelNumbers, into target: inout ModelNumbers) {
+        for (model, days) in source {
+            for (key, row) in days {
+                var acc = target[model]?[key] ?? [0, 0, 0]
+                acc[0] += row[0]
+                acc[1] += row[1]
+                acc[2] += row[2]
+                target[model, default: [:]][key] = acc
+            }
         }
     }
 
@@ -315,9 +342,10 @@ enum UsageScan {
     }
 
     /// 单文件解析：内存映射 + memchr 找换行 + 只有命中标记的行才 JSON 解析
-    private static func parse(file: URL) -> (days: DayNumbers, hits: Int)? {
+    private static func parse(file: URL) -> (days: DayNumbers, models: ModelNumbers, hits: Int)? {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
         var days: DayNumbers = [:]
+        var models: ModelNumbers = [:]
         var hits = 0
 
         data.withUnsafeBytes { raw in
@@ -350,13 +378,31 @@ enum UsageScan {
                         row[5] += numbers.reason
                         row[6] += numbers.credit
                         days[key] = row
+
+                        let model = modelName(from: dict)
+                        var mrow = models[model]?[key] ?? [0, 0, 0]
+                        mrow[0] += 1
+                        mrow[1] += numbers.total
+                        mrow[2] += numbers.credit
+                        models[model, default: [:]][key] = mrow
+
                         hits += 1
                     }
                 }
                 cursor += lineLength + 1
             }
         }
-        return (days, hits)
+        return (days, models, hits)
+    }
+
+    /// 模型名：providerData.model → providerData.requestModelName → message.model → 未知
+    private static func modelName(from dict: [String: Any]) -> String {
+        let provider = dict["providerData"] as? [String: Any]
+        let message = dict["message"] as? [String: Any]
+        if let name = provider?["model"] as? String, !name.isEmpty { return name }
+        if let name = provider?["requestModelName"] as? String, !name.isEmpty { return name }
+        if let name = message?["model"] as? String, !name.isEmpty { return name }
+        return "未知模型"
     }
 
     /// 在 [start, start+length) 里找 `"usage"`，不分配内存
@@ -427,27 +473,7 @@ enum UsageScan {
         return rows.reduce(0) { $0 + count($1[key]) }
     }
 
-    // MARK: 从日桶推导周 / 月
-
-    private static func date(fromDayKey key: String) -> Date? {
-        let parts = key.split(separator: "-")
-        guard parts.count == 3,
-              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2])
-        else { return nil }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = .current
-        return cal.date(from: DateComponents(year: y, month: m, day: d))
-    }
-
-    static func weekKey(_ dayKey: String) -> String {
-        guard let date = date(fromDayKey: dayKey) else { return dayKey }
-        var cal = Calendar(identifier: .iso8601)
-        cal.timeZone = .current
-        let comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
-        return String(format: "%04d-W%02d", comps.yearForWeekOfYear ?? 0, comps.weekOfYear ?? 0)
-    }
-
-    static func monthKey(_ dayKey: String) -> String { String(dayKey.prefix(7)) }
+    // MARK: 时间 key（用量页按天分桶，范围由 ViewModel 控制）
 
     static func todayKey() -> String { dayFormatter.string(from: Date()) }
 }
@@ -460,8 +486,8 @@ enum UsageScanStore {
 
     static func loadSnapshot() -> UsageSnapshot? {
         let dict = BenefitStore.readDictionary(url)
-        // 版本不匹配（如 v1 没有 creditDays）→ 视为无缓存，强制全量重扫
-        guard Int(JSONPath.int(dict["version"]) ?? 0) == 2 else { return nil }
+        // 版本不匹配（如 v2 没有 modelDays）→ 视为无缓存，强制全量重扫
+        guard Int(JSONPath.int(dict["version"]) ?? 0) == 3 else { return nil }
         guard let generated = JSONPath.int(dict["generatedAt"]), generated > 0 else { return nil }
         return UsageSnapshot(
             generatedAt: Date(timeIntervalSince1970: Double(generated) / 1_000),
@@ -470,8 +496,40 @@ enum UsageScanStore {
             parsedFiles: Int(JSONPath.int(dict["parsedFiles"]) ?? 0),
             reusedFiles: Int(JSONPath.int(dict["reusedFiles"]) ?? 0),
             days: buckets(fromRows: dict["days"] as? [[String: Any]]),
-            creditDays: buckets(fromRows: dict["creditDays"] as? [[String: Any]])
+            creditDays: buckets(fromRows: dict["creditDays"] as? [[String: Any]]),
+            modelDays: modelDays(fromRaw: dict["modelDays"])
         )
+    }
+
+    /// 持久化格式：{ 模型名: [ {key, requests, tokens, credit}, … ] }
+    private static func modelDays(fromRaw raw: Any?) -> UsageScan.ModelNumbers {
+        guard let outer = raw as? [String: Any] else { return [:] }
+        var out: UsageScan.ModelNumbers = [:]
+        for (model, rowsAny) in outer {
+            guard let rows = rowsAny as? [[String: Any]] else { continue }
+            var days: [String: [Double]] = [:]
+            for row in rows {
+                guard let key = row["key"] as? String else { continue }
+                days[key] = [
+                    JSONPath.double(row["requests"]) ?? 0,
+                    JSONPath.double(row["tokens"]) ?? 0,
+                    JSONPath.double(row["credit"]) ?? 0,
+                ]
+            }
+            out[model] = days
+        }
+        return out
+    }
+
+    private static func rawModelDays(_ modelDays: UsageScan.ModelNumbers) -> [String: Any] {
+        var out: [String: Any] = [:]
+        for (model, days) in modelDays {
+            out[model] = days.map { key, row in
+                ["key": key, "requests": row[0], "tokens": row[1], "credit": row[2]]
+            }
+            .sorted { ($0["key"] as? String ?? "") < ($1["key"] as? String ?? "") }
+        }
+        return out
     }
 
     static func loadFileCache() -> [String: UsageScan.FileCacheEntry] {
@@ -491,7 +549,20 @@ enum UsageScanStore {
                     if doubles.count >= 7 { days[key] = Array(doubles.prefix(7)) }
                 }
             }
-            out[path] = UsageScan.FileCacheEntry(size: size, mtime: mtime, days: days)
+            var models: UsageScan.ModelNumbers = [:]
+            if let rawModels = row["models"] as? [String: Any] {
+                for (model, rawModelDays) in rawModels {
+                    guard let rawEntries = rawModelDays as? [String: Any] else { continue }
+                    var entries: [String: [Double]] = [:]
+                    for (key, numbers) in rawEntries {
+                        guard let list = numbers as? [Any] else { continue }
+                        let doubles = list.map { JSONPath.double($0) ?? 0 }
+                        if doubles.count >= 3 { entries[key] = Array(doubles.prefix(3)) }
+                    }
+                    models[model] = entries
+                }
+            }
+            out[path] = UsageScan.FileCacheEntry(size: size, mtime: mtime, days: days, models: models)
         }
         return out
     }
@@ -500,14 +571,17 @@ enum UsageScanStore {
         var fileRows: [String: Any] = [:]
         fileRows.reserveCapacity(files.count)
         for (path, entry) in files {
+            var modelRows: [String: Any] = [:]
+            for (model, entries) in entry.models { modelRows[model] = entries }
             fileRows[path] = [
                 "size": entry.size,
                 "mtime": entry.mtime,
                 "days": entry.days,
+                "models": modelRows,
             ]
         }
         BenefitStore.write([
-            "version": 2,
+            "version": 3,
             "generatedAt": Int64(snapshot.generatedAt.timeIntervalSince1970 * 1_000),
             "fileCount": snapshot.fileCount,
             "hitCount": snapshot.hitCount,
@@ -515,6 +589,7 @@ enum UsageScanStore {
             "reusedFiles": snapshot.reusedFiles,
             "days": rows(from: snapshot.days),
             "creditDays": rows(from: snapshot.creditDays),
+            "modelDays": rawModelDays(snapshot.modelDays),
             "files": fileRows,
         ], to: url)
     }

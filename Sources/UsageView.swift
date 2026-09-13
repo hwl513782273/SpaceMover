@@ -1,4 +1,4 @@
-//  UsageView.swift — 「Token 用量」/「积分用量」页：总览 + 天·周·月趋势图 + 明细
+//  UsageView.swift — 「Token 用量」/「积分用量」页：总览 + 今天·近7天·近30天趋势 + 按模型分布 + 明细
 //  两页共用同一份扫描结果与布局，只是取的序列与单位不同（见 UsageViewModel.Metric）
 //  数据源与口径见 UsageScan.swift
 //  Copyright © 2026 banqiu. Released under the MIT License.
@@ -23,6 +23,7 @@ struct UsageView: View {
                         emptyCard
                     } else {
                         chartCard
+                        distributionCard
                         detailCard
                         footnote
                     }
@@ -87,11 +88,15 @@ struct UsageView: View {
         HStack(spacing: 0) {
             summaryBlock("总计", model.totalAllTime(for: metric))
             Divider().frame(height: 34)
-            summaryBlock("今天", model.todayBucket(for: metric))
+            summaryBlock("今天", model.bucket(in: .today, for: metric))
             Divider().frame(height: 34)
-            summaryBlock("本周", model.thisWeekBucket(for: metric))
+            summaryBlock("近 7 天", model.bucket(in: .last7, for: metric))
             Divider().frame(height: 34)
-            summaryBlock("本月", model.thisMonthBucket(for: metric))
+            summaryBlock("近 30 天", model.bucket(in: .last30, for: metric))
+            if metric == .token {
+                Divider().frame(height: 34)
+                cacheHitBlock
+            }
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 12)
@@ -110,15 +115,27 @@ struct UsageView: View {
         .padding(.leading, title == "总计" ? 0 : 14)
     }
 
+    private var cacheHitBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("缓存命中率").font(.system(size: 10)).foregroundColor(.secondary)
+            Text(String(format: "%.1f%%", model.cacheHitRate * 100))
+                .font(.system(size: 18, weight: .semibold))
+                .monospacedDigit()
+            Text("缓存读 ÷ 全部输入").font(.system(size: 10)).foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 14)
+    }
+
     // MARK: 图表
 
     private var chartCard: some View {
-        let series = model.visibleBuckets(for: metric)
+        let series = model.allBuckets(for: metric)
         let maxValue = max(1, series.map(\.total).max() ?? 1)
         let highlight = model.currentBucketKey
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Text("近 \(series.count) \(model.span.rawValue)")
+                Text("按天 · \(model.span.rawValue)")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Picker("", selection: $model.span) {
@@ -128,7 +145,7 @@ struct UsageView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 140)
+                .frame(width: 210)
             }
 
             GeometryReader { geo in
@@ -155,6 +172,68 @@ struct UsageView: View {
             .frame(height: 172)
         }
         .usageCard()
+    }
+
+    // MARK: 用量分布（按模型）
+
+    private var distributionCard: some View {
+        let rows = model.modelDistribution(for: metric)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("用量分布（按模型）").font(.system(size: 13, weight: .semibold))
+                Text("\(rows.count) 个模型").font(.system(size: 10)).foregroundColor(.secondary)
+                Spacer()
+                Text(model.span.rawValue).font(.system(size: 10)).foregroundColor(.secondary)
+            }
+            if rows.isEmpty {
+                Text("当前范围内没有模型数据。").font(.system(size: 11)).foregroundColor(.secondary)
+            } else {
+                HStack(spacing: 10) {
+                    Text("模型").frame(width: 150, alignment: .leading)
+                    Spacer()
+                    Text("请求").frame(width: 54, alignment: .trailing)
+                    Text(metric == .token ? "Token" : "积分").frame(width: 90, alignment: .trailing)
+                    Text("占比").frame(width: 56, alignment: .trailing)
+                }
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+                ForEach(rows) { row in
+                    modelRow(row)
+                    if row.id != rows.last?.id {
+                        Divider().opacity(0.35)
+                    }
+                }
+            }
+        }
+        .usageCard()
+    }
+
+    private func modelRow(_ row: UsageViewModel.ModelUsageRow) -> some View {
+        let amount = metric == .token ? UsageFormat.human(row.tokens) : UsageFormat.credit(row.credit)
+        return HStack(spacing: 10) {
+            Text(row.name)
+                .font(.system(size: 11, weight: .medium))
+                .lineLimit(1)
+                .frame(width: 150, alignment: .leading)
+                .help(row.name)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.06))
+                    Capsule()
+                        .fill(OpenUsageColors.blue)
+                        .frame(width: max(2, geo.size.width * row.fraction))
+                }
+            }
+            .frame(height: 7)
+            Text("\(row.requests)").font(.system(size: 11)).monospacedDigit()
+                .foregroundColor(.secondary)
+                .frame(width: 54, alignment: .trailing)
+            Text(amount).font(.system(size: 11, weight: .medium)).monospacedDigit()
+                .frame(width: 90, alignment: .trailing)
+            Text(String(format: "%.1f%%", row.fraction * 100)).font(.system(size: 11)).monospacedDigit()
+                .foregroundColor(.secondary)
+                .frame(width: 56, alignment: .trailing)
+        }
     }
 
     // MARK: 明细
@@ -233,12 +312,14 @@ struct UsageView: View {
         VStack(alignment: .leading, spacing: 4) {
             if metric == .token {
                 Text("数据源：`~/.workbuddy/projects` 下的对话转录文件，按每条消息的 timestamp 归入本地日期。")
-                Text("合计含缓存读；输入远大于输出是正常的 —— 每轮都要重发上下文，其中大部分命中缓存。")
+                Text("缓存命中率 = 缓存读 ÷（直接输入 + 缓存读），按全时段合计。输入远大于输出是正常的 —— 每轮都要重发上下文，其中大部分命中缓存。")
                 Text("推理 token 只有部分响应会上报，可能明显偏小。")
+                Text("模型取自每条请求的 `providerData.model`（缺了依次回退 `requestModelName` / `message.model`）。")
             } else {
                 Text("数据源：转录里每条请求的 `providerData.rawUsage.credit`（单条请求的积分消耗）。")
                 Text("部分请求会上报为 0（与模型 / 套餐有关），所以按天合计可能低于实际感知的消耗。")
                 Text("与账号页的总积分、最先到期相互独立 —— 这里只统计「用了多少」，不统计「还剩多少」。")
+                Text("模型取自每条请求的 `providerData.model`（缺了依次回退 `requestModelName` / `message.model`）。")
             }
         }
         .font(.system(size: 10))

@@ -1,4 +1,4 @@
-//  UsageViewModel.swift — 用量页（Token / 积分）的状态与聚合（天 / 周 / 月）
+//  UsageViewModel.swift — 用量页（Token / 积分）的状态与聚合（今天 / 近 7 天 / 近 30 天）
 //  Copyright © 2026 banqiu. Released under the MIT License.
 
 import Foundation
@@ -6,11 +6,20 @@ import Combine
 
 @MainActor
 final class UsageViewModel: ObservableObject {
+    /// 时间范围：图表与明细都按天分桶，只显示该范围内的日子（缺数据的日子补零）
     enum Span: String, CaseIterable, Identifiable {
-        case day = "天"
-        case week = "周"
-        case month = "月"
+        case today = "今天"
+        case last7 = "近 7 天"
+        case last30 = "近 30 天"
         var id: String { rawValue }
+
+        var rangeDays: Int {
+            switch self {
+            case .today: return 1
+            case .last7: return 7
+            case .last30: return 30
+            }
+        }
     }
 
     /// 两个页面共用同一份扫描结果，只是取的序列不同
@@ -33,16 +42,23 @@ final class UsageViewModel: ObservableObject {
         }
     }
 
+    /// 按模型聚合的一行（用量分布卡）
+    struct ModelUsageRow: Identifiable {
+        var name: String
+        var requests: Int
+        var tokens: Double
+        var credit: Double
+        /// 占比 0…1（按当前指标的口径）
+        var fraction: Double
+        var id: String { name }
+    }
+
     @Published var snapshot: UsageSnapshot?
-    @Published var span: Span = .day
+    @Published var span: Span = .last7
     @Published var scanning = false
     @Published var progressText = ""
     @Published var progressFraction: Double = 0
     @Published var problem: String?
-
-    /// 图表与明细默认展示的桶数
-    static let dayCount = 14
-    static let periodCount = 12
 
     private var progressBox: ScanProgress?
     private var ticker: Timer?
@@ -94,7 +110,8 @@ final class UsageViewModel: ObservableObject {
             parsedFiles: result.parsedFiles,
             reusedFiles: result.reusedFiles,
             days: result.days,
-            creditDays: result.creditDays
+            creditDays: result.creditDays,
+            modelDays: result.modelDays
         )
         self.snapshot = snapshot
         UsageScanStore.save(snapshot, files: result.files)
@@ -134,68 +151,91 @@ final class UsageViewModel: ObservableObject {
         }
     }
 
-    /// 按当前跨度聚合后的全部桶（升序）
-    func allBuckets(for metric: Metric) -> [UsageBucket] {
-        let days = dayBuckets(for: metric)
-        switch span {
-        case .day:
-            return days
-        case .week, .month:
-            var map: [String: UsageBucket] = [:]
-            for day in days {
-                let key = span == .week ? UsageScan.weekKey(day.key) : UsageScan.monthKey(day.key)
-                var bucket = map[key] ?? UsageBucket(key: key)
-                bucket.requests += day.requests
-                bucket.input += day.input
-                bucket.output += day.output
-                bucket.total += day.total
-                bucket.cacheRead += day.cacheRead
-                bucket.reasoning += day.reasoning
-                bucket.credit += day.credit
-                map[key] = bucket
-            }
-            return map.values.sorted { $0.key < $1.key }
-        }
+    /// 某个时间范围内的逐日桶（升序、补零，长度 = rangeDays）
+    func buckets(in range: Span, for metric: Metric) -> [UsageBucket] {
+        let map = Dictionary(dayBuckets(for: metric).map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return Self.dayKeysBack(range.rangeDays).map { map[$0] ?? UsageBucket(key: $0) }
     }
 
-    /// 图表用：最近 N 个桶（升序）
-    func visibleBuckets(for metric: Metric) -> [UsageBucket] {
-        let limit = span == .day ? Self.dayCount : Self.periodCount
-        return Array(allBuckets(for: metric).suffix(limit))
+    /// 当前范围（图表 / 明细用，升序）
+    func allBuckets(for metric: Metric) -> [UsageBucket] {
+        buckets(in: span, for: metric)
     }
 
     /// 明细用：最新在前
     func detailBuckets(for metric: Metric) -> [UsageBucket] {
-        visibleBuckets(for: metric).reversed()
+        allBuckets(for: metric).reversed()
     }
 
     /// 今天所在的桶（图表高亮用）
     var currentBucketKey: String {
-        let today = UsageScan.todayKey()
-        switch span {
-        case .day: return today
-        case .week: return UsageScan.weekKey(today)
-        case .month: return UsageScan.monthKey(today)
-        }
+        UsageScan.todayKey()
     }
 
     func totalAllTime(for metric: Metric) -> UsageBucket {
         Self.sum(dayBuckets(for: metric), key: "all")
     }
 
-    func todayBucket(for metric: Metric) -> UsageBucket {
-        let key = UsageScan.todayKey()
-        return dayBuckets(for: metric).first { $0.key == key } ?? UsageBucket(key: key)
+    func bucket(in range: Span, for metric: Metric) -> UsageBucket {
+        Self.sum(buckets(in: range, for: metric), key: range.rawValue)
     }
 
-    func thisWeekBucket(for metric: Metric) -> UsageBucket {
-        let key = UsageScan.weekKey(UsageScan.todayKey())
-        return Self.sum(dayBuckets(for: metric).filter { UsageScan.weekKey($0.key) == key }, key: key)
+    /// 缓存命中率 = 缓存读 /（直接输入 + 缓存读），全时段口径
+    var cacheHitRate: Double {
+        let all = totalAllTime(for: .token)
+        let denominator = all.input + all.cacheRead
+        guard denominator > 0 else { return 0 }
+        return all.cacheRead / denominator
     }
 
-    func thisMonthBucket(for metric: Metric) -> UsageBucket {
-        let key = UsageScan.monthKey(UsageScan.todayKey())
-        return Self.sum(dayBuckets(for: metric).filter { UsageScan.monthKey($0.key) == key }, key: key)
+    /// 用量分布（按模型）：只统计当前所选范围，按当前指标降序
+    func modelDistribution(for metric: Metric) -> [ModelUsageRow] {
+        guard let modelDays = snapshot?.modelDays, !modelDays.isEmpty else { return [] }
+        let keys = Set(buckets(in: span, for: metric).map(\.key))
+        var acc: [String: (requests: Int, tokens: Double, credit: Double)] = [:]
+        for (model, days) in modelDays {
+            for (key, row) in days where keys.contains(key) {
+                var item = acc[model] ?? (0, 0, 0)
+                item.requests += Int(row[0])
+                item.tokens += row[1]
+                item.credit += row[2]
+                acc[model] = item
+            }
+        }
+        let total = metric == .token
+            ? acc.values.reduce(0) { $0 + $1.tokens }
+            : acc.values.reduce(0) { $0 + $1.credit }
+        guard total > 0 else { return [] }
+        return acc
+            .map { name, item in
+                ModelUsageRow(
+                    name: name,
+                    requests: item.requests,
+                    tokens: item.tokens,
+                    credit: item.credit,
+                    fraction: (metric == .token ? item.tokens : item.credit) / total
+                )
+            }
+            .sorted {
+                (metric == .token ? $0.tokens : $0.credit) > (metric == .token ? $1.tokens : $1.credit)
+            }
+    }
+
+    // MARK: 辅助
+
+    /// 最近 N 天的 dayKey（含今天，升序）
+    private static func dayKeysBack(_ count: Int) -> [String] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = .current
+        let today = Date()
+        return (0..<count).reversed().compactMap { offset in
+            guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            return formatter.string(from: date)
+        }
     }
 
     private static func sum(_ buckets: [UsageBucket], key: String) -> UsageBucket {

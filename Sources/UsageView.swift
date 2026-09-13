@@ -121,7 +121,7 @@ struct UsageView: View {
             Text(String(format: "%.1f%%", model.cacheHitRate * 100))
                 .font(.system(size: 18, weight: .semibold))
                 .monospacedDigit()
-            Text("缓存读 ÷ 全部输入").font(.system(size: 10)).foregroundColor(.secondary)
+            Text("缓存读 ÷ 输入").font(.system(size: 10)).foregroundColor(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 14)
@@ -312,7 +312,7 @@ struct UsageView: View {
         VStack(alignment: .leading, spacing: 4) {
             if metric == .token {
                 Text("数据源：`~/.workbuddy/projects` 下的对话转录文件，按每条消息的 timestamp 归入本地日期。")
-                Text("缓存命中率 = 缓存读 ÷（直接输入 + 缓存读），按全时段合计。输入远大于输出是正常的 —— 每轮都要重发上下文，其中大部分命中缓存。")
+                Text("缓存命中率 = 缓存读 ÷ 输入（转录口径里缓存读已包含在输入内），按全时段合计。输入远大于输出是正常的 —— 每轮都要重发上下文，其中大部分命中缓存。")
                 Text("推理 token 只有部分响应会上报，可能明显偏小。")
                 Text("模型取自每条请求的 `providerData.model`（缺了依次回退 `requestModelName` / `message.model`）。")
             } else {

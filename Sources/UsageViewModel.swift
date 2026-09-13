@@ -180,12 +180,14 @@ final class UsageViewModel: ObservableObject {
         Self.sum(buckets(in: range, for: metric), key: range.rawValue)
     }
 
-    /// 缓存命中率 = 缓存读 /（直接输入 + 缓存读），全时段口径
+    /// 缓存命中率 = 缓存读 / 输入，全时段口径。
+    /// ⚠️ 本机转录（OpenAI/GLM 系口径）里 cached_tokens 是 input_tokens 的子集
+    /// （total = input + output，且 cached ≤ input），所以分母就是 input，
+    /// 不能再加一次缓存读（那是 Anthropic 的并列口径，会偏低一半）。
     var cacheHitRate: Double {
         let all = totalAllTime(for: .token)
-        let denominator = all.input + all.cacheRead
-        guard denominator > 0 else { return 0 }
-        return all.cacheRead / denominator
+        guard all.input > 0 else { return 0 }
+        return all.cacheRead / all.input
     }
 
     /// 用量分布（按模型）：只统计当前所选范围，按当前指标降序

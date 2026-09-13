@@ -87,6 +87,26 @@ struct SessionStore: Sendable {
         return inserted
     }
 
+    /// 事务内 INSERT OR REPLACE（会话转移冲突裁决「用包内版本覆盖本机」时使用）。返回实际写入数。
+    func upsertRows(_ rows: [[String: SQLiteValue]], columns: [String]) throws -> Int {
+        guard !rows.isEmpty else { return 0 }
+        let db = try SessionDatabase(url: databaseURL, readOnly: false)
+        let placeholders = columns.map { _ in "?" }.joined(separator: ", ")
+        let columnSQL = columns.map { "\"\($0)\"" }.joined(separator: ", ")
+        var count = 0
+        try db.transaction {
+            for row in rows {
+                let bindings = columns.map { row[$0] ?? .null }
+                count += try db.execute(
+                    "INSERT OR REPLACE INTO sessions (\(columnSQL)) VALUES (\(placeholders))",
+                    bindings: bindings
+                )
+            }
+        }
+        try? db.checkpointWAL()
+        return count
+    }
+
     // MARK: 读取会话
 
     func loadSessions(

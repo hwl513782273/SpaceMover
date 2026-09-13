@@ -7,6 +7,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     case space = "空间迁移"
     case sessions = "对话"
     case accounts = "账号"
+    case transfer = "会话转移"
     case tokenUsage = "Token 用量"
     case creditUsage = "积分用量"
 
@@ -17,6 +18,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .space: return "arrow.triangle.swap"
         case .sessions: return "bubble.left.and.bubble.right"
         case .accounts: return "person.2"
+        case .transfer: return "arrow.left.arrow.right"
         case .tokenUsage: return "chart.bar"
         case .creditUsage: return "creditcard"
         }
@@ -27,6 +29,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .space: return "空间迁移"
         case .sessions, .accounts: return "会话续聊"
+        case .transfer: return "跨机互传"
         case .tokenUsage: return "Token 用量统计"
         case .creditUsage: return "积分用量统计"
         }
@@ -37,11 +40,12 @@ enum AppTab: String, CaseIterable, Identifiable {
         self == .tokenUsage ? .token : .credit
     }
 
-    /// 开发期可用 SM_TAB 指定初始页（space / sessions / accounts / tokenUsage / creditUsage）
+    /// 开发期可用 SM_TAB 指定初始页（space / sessions / accounts / transfer / tokenUsage / creditUsage）
     static var initial: AppTab {
         switch DebugSelfie.initialTab {
         case "sessions": return .sessions
         case "accounts": return .accounts
+        case "transfer": return .transfer
         case "tokenUsage", "usage": return .tokenUsage
         case "creditUsage", "credit": return .creditUsage
         default: return .space
@@ -201,6 +205,8 @@ struct RootView: View {
                 sessionModel.selectedAccount = accountID
                 tab = .sessions
             })
+        case .transfer:
+            TransferView()
         case .tokenUsage:
             UsageView(model: usageModel, metric: .token)
         case .creditUsage:

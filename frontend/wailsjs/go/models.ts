@@ -1,0 +1,193 @@
+export namespace main {
+	
+	export class Account {
+	    id: string;
+	    maskedID: string;
+	    nickname: string;
+	    sessionCount: number;
+	    lastActivity: string;
+	    isCurrent: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Account(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.maskedID = source["maskedID"];
+	        this.nickname = source["nickname"];
+	        this.sessionCount = source["sessionCount"];
+	        this.lastActivity = source["lastActivity"];
+	        this.isCurrent = source["isCurrent"];
+	    }
+	}
+	export class Environment {
+	    platform: string;
+	    workBuddyRoot: string;
+	    databasePath: string;
+	    projectsPath: string;
+	    databaseExists: boolean;
+	    authFile: string;
+	    currentUID: string;
+	    currentName: string;
+	    authTried: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Environment(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.platform = source["platform"];
+	        this.workBuddyRoot = source["workBuddyRoot"];
+	        this.databasePath = source["databasePath"];
+	        this.projectsPath = source["projectsPath"];
+	        this.databaseExists = source["databaseExists"];
+	        this.authFile = source["authFile"];
+	        this.currentUID = source["currentUID"];
+	        this.currentName = source["currentName"];
+	        this.authTried = source["authTried"];
+	    }
+	}
+	export class Session {
+	    id: string;
+	    title: string;
+	    userID: string;
+	    cwd: string;
+	    status: string;
+	    model: string;
+	    createdAt: string;
+	    updatedAt: string;
+	    deleted: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Session(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.userID = source["userID"];
+	        this.cwd = source["cwd"];
+	        this.status = source["status"];
+	        this.model = source["model"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	        this.deleted = source["deleted"];
+	    }
+	}
+	export class UsageDay {
+	    key: string;
+	    requests: number;
+	    input: number;
+	    output: number;
+	    cacheRead: number;
+	    total: number;
+	    credit: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UsageDay(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.requests = source["requests"];
+	        this.input = source["input"];
+	        this.output = source["output"];
+	        this.cacheRead = source["cacheRead"];
+	        this.total = source["total"];
+	        this.credit = source["credit"];
+	    }
+	}
+	export class UsageModelDay {
+	    model: string;
+	    days: Record<string, Array<number>>;
+	
+	    static createFrom(source: any = {}) {
+	        return new UsageModelDay(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.model = source["model"];
+	        this.days = source["days"];
+	    }
+	}
+	export class UsageModelRow {
+	    name: string;
+	    requests: number;
+	    tokens: number;
+	    credit: number;
+	    fraction: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UsageModelRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.requests = source["requests"];
+	        this.tokens = source["tokens"];
+	        this.credit = source["credit"];
+	        this.fraction = source["fraction"];
+	    }
+	}
+	export class UsageResult {
+	    generatedAt: string;
+	    platform: string;
+	    fileCount: number;
+	    hitCount: number;
+	    reusedFiles: number;
+	    days: UsageDay[];
+	    models: UsageModelRow[];
+	    modelDays: UsageModelDay[];
+	    totalTokens: number;
+	    totalCredit: number;
+	    totalRequests: number;
+	    cacheHitRate: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UsageResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.generatedAt = source["generatedAt"];
+	        this.platform = source["platform"];
+	        this.fileCount = source["fileCount"];
+	        this.hitCount = source["hitCount"];
+	        this.reusedFiles = source["reusedFiles"];
+	        this.days = this.convertValues(source["days"], UsageDay);
+	        this.models = this.convertValues(source["models"], UsageModelRow);
+	        this.modelDays = this.convertValues(source["modelDays"], UsageModelDay);
+	        this.totalTokens = source["totalTokens"];
+	        this.totalCredit = source["totalCredit"];
+	        this.totalRequests = source["totalRequests"];
+	        this.cacheHitRate = source["cacheHitRate"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+

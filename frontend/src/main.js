@@ -1,0 +1,415 @@
+import './app.css';
+
+import { DetectEnvironment, GetAccounts, GetSessions, ScanUsage } from '../wailsjs/go/main/App';
+
+// ---------- 状态 ----------
+const state = {
+    tab: 'sessions',
+    env: null,
+    accounts: [],
+    sessions: [],
+    accountFilter: '',
+    search: '',
+    usage: null,          // ScanUsage 结果
+    usageLoading: false,
+    usageMetric: 'token', // token | credit
+    usageRange: '近30天',
+    modelFilter: '',
+};
+
+const NAV = [
+    { id: 'space', label: '空间迁移', icon: '<path d="M4 7h13l-3-3M20 17H7l3 3" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' },
+    { id: 'sessions', label: '对话', icon: '<path d="M4 5h16v10H9l-5 4V5z" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"/>' },
+    { id: 'accounts', label: '账号', icon: '<circle cx="9" cy="9" r="3.2" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M16 6.5a3 3 0 1 1 0 5M17.5 14.8c1.8.5 2.9 1.8 3.4 3.7" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/>' },
+    { id: 'transfer', label: '会话转移', icon: '<path d="M8 7h12m0 0-3.5-3.5M20 7l-3.5 3.5M16 17H4m0 0 3.5-3.5M4 17l3.5 3.5" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' },
+    { id: 'tokenUsage', label: 'Token 用量', icon: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/>' },
+    { id: 'creditUsage', label: '积分用量', icon: '<rect x="3" y="6" width="18" height="13" rx="2.5" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M3 10.5h18" stroke="currentColor" stroke-width="1.7"/>' },
+];
+
+const TITLES = {
+    space: ['空间迁移', 'Windows 语义的磁盘空间整理（下一版）'],
+    sessions: ['对话', '读写 %USERPROFILE%\\.workbuddy\\workbuddy.db · 只读模式'],
+    accounts: ['账号', '本机所有 WorkBuddy 账号'],
+    transfer: ['会话转移', 'Mac ↔ Windows 双向互传 · Windows 端（下一版接入）'],
+    tokenUsage: ['Token 用量', '统计转录 jsonl · 与 Mac 版同口径'],
+    creditUsage: ['积分用量', 'providerData.rawUsage.credit · 逐条请求实际消耗'],
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- 数值格式（与 Mac 版同口径） ----------
+function fmtToken(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return n % 1 === 0 ? String(n) : n.toFixed(2);
+}
+function fmtTokenCompact(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(0) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(0) + 'K';
+    return n % 1 === 0 ? String(n) : n.toFixed(1);
+}
+function fmtCredit(n) {
+    if (n >= 1e4) return (n / 1e4).toFixed(2) + '万';
+    if (n >= 100) return n.toFixed(1);
+    return n.toFixed(2);
+}
+function fmtCreditCompact(n) {
+    if (n >= 1e4) return (n / 1e4).toFixed(2) + '万';
+    if (n >= 100) return n.toFixed(0);
+    return n.toFixed(1);
+}
+
+// ---------- 导航 ----------
+function renderNav() {
+    $('nav').innerHTML = NAV.map((n) => `
+        <button class="nav-item ${state.tab === n.id ? 'active' : ''}" data-tab="${n.id}">
+            <svg viewBox="0 0 24 24">${n.icon}</svg><span>${n.label}</span>
+        </button>`).join('');
+    $('nav').querySelectorAll('.nav-item').forEach((btn) => {
+        btn.onclick = () => switchTab(btn.dataset.tab);
+    });
+}
+
+function switchTab(id) {
+    state.tab = id;
+    renderNav();
+    const [t, s] = TITLES[id];
+    $('page-title').textContent = t;
+    $('page-subtitle').textContent = s;
+    $('brand-sub').textContent = 'Windows 版 · ' + (state.env ? state.env.platform : '…');
+    render();
+}
+
+function render() {
+    const body = $('page-body');
+    switch (state.tab) {
+        case 'space': return renderPlaceholder(body, '空间迁移', 'macOS 版扫的是 /Applications 与应用沙盒；Windows 版将按 C 盘大文件 / 大目录扫描重新设计，下一版提供。');
+        case 'sessions': return renderSessions(body);
+        case 'accounts': return renderAccounts(body);
+        case 'transfer': return renderPlaceholder(body, '会话转移', 'Windows 端双向互传（导出 + 预检 + cwd 映射 + 冲突裁决）在下一版接入。包格式与 Mac 版完全一致（.wbsession v1），规格已冻结。');
+        case 'tokenUsage': return renderUsage(body, 'token');
+        case 'creditUsage': return renderUsage(body, 'credit');
+    }
+}
+
+function renderPlaceholder(body, title, text) {
+    body.innerHTML = `<div class="card"><div class="placeholder">
+        <h3 style="margin-bottom:8px">${esc(title)} · 即将支持</h3>
+        <p>${esc(text)}</p></div></div>`;
+}
+
+// ---------- 对话页 ----------
+async function renderSessions(body) {
+    body.innerHTML = `<div class="card"><div class="row" style="margin-bottom:10px">
+        <select id="acc-filter" class="text"><option value="">全部账号</option></select>
+        <input id="q" class="text" placeholder="搜索标题或项目路径…" style="flex:1;max-width:340px" value="${esc(state.search)}"/>
+        <span class="spacer"></span><span class="muted" id="sess-count"></span></div>
+        <div id="sess-table" class="muted">加载中…</div></div>`;
+
+    if (!state.env?.databaseExists) {
+        $('sess-table').innerHTML = `<div class="placeholder">未找到会话数据库（${esc(state.env?.databasePath || '%USERPROFILE%\\.workbuddy\\workbuddy.db')}）<br>请确认本机已安装并登录过 WorkBuddy。</div>`;
+        return;
+    }
+    const sel = $('acc-filter');
+    state.accounts.forEach((a) => {
+        const opt = document.createElement('option');
+        opt.value = a.id;
+        opt.textContent = a.isCurrent ? `${a.nickname}（当前）` : a.nickname;
+        if (a.id === state.accountFilter) opt.selected = true;
+        sel.appendChild(opt);
+    });
+    if (!state.accounts.some((a) => a.id === state.accountFilter)) state.accountFilter = '';
+    sel.value = state.accountFilter;
+    sel.onchange = () => { state.accountFilter = sel.value; loadSessions(); };
+    $('q').oninput = debounce(() => { state.search = $('q').value; loadSessions(); }, 300);
+    await loadSessions();
+}
+
+async function loadSessions() {
+    try {
+        state.sessions = (await GetSessions(state.accountFilter, state.search, false)) || [];
+    } catch (e) {
+        $('sess-table').innerHTML = `<div class="placeholder">读取失败：${esc(e)}</div>`;
+        return;
+    }
+    $('sess-count').textContent = `${state.sessions.length} 条`;
+    $('sess-table').innerHTML = `<table class="list"><thead><tr>
+        <th>标题</th><th>项目路径</th><th>状态</th><th class="num">更新时间</th></tr></thead><tbody>` +
+        state.sessions.map((s) => `<tr>
+            <td style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(s.title)}">${esc(s.title)}</td>
+            <td class="mono muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(s.cwd)}">${esc(s.cwd)}</td>
+            <td>${s.deleted ? '<span class="chip orange">回收站</span>' : esc(s.status)}</td>
+            <td class="num muted">${esc(s.UpdatedAt || s.updatedAt)}</td>
+        </tr>`).join('') + '</tbody></table>';
+}
+
+// ---------- 账号页 ----------
+async function renderAccounts(body) {
+    body.innerHTML = '<div class="card muted">加载中…</div>';
+    let accounts = [];
+    try { accounts = (await GetAccounts()) || []; } catch (e) {
+        body.innerHTML = `<div class="card"><div class="placeholder">读取失败：${esc(e)}<br>${esc(state.env?.databasePath || '')}</div></div>`;
+        return;
+    }
+    if (!accounts.length) {
+        body.innerHTML = '<div class="card"><div class="placeholder">数据库里还没有任何会话。</div></div>';
+        return;
+    }
+    body.innerHTML = accounts.map((a) => `
+        <div class="card">
+            <div class="row">
+                <div>
+                    <div style="font-size:14px;font-weight:500">${esc(a.nickname)} ${a.isCurrent ? '<span class="chip green">当前账号</span>' : ''}</div>
+                    <div class="muted mono" style="margin-top:3px">${esc(a.maskedID)}</div>
+                    <div class="muted" style="margin-top:3px">${a.sessionCount} 个对话 · 上次使用 ${esc(a.lastActivity)}</div>
+                </div>
+            </div>
+        </div>`).join('');
+}
+
+// ---------- 用量页 ----------
+async function renderUsage(body, metric) {
+    state.usageMetric = metric;
+    if (!state.usage && !state.usageLoading) {
+        state.usageLoading = true;
+        body.innerHTML = '<div class="card"><div class="placeholder">正在扫描转录（首次全量，之后走增量缓存）…</div></div>';
+        try { state.usage = await ScanUsage(false); } catch (e) {
+            body.innerHTML = `<div class="card"><div class="placeholder">扫描失败：${esc(e)}<br>转录目录：${esc(state.env?.projectsPath || '')}</div></div>`;
+            state.usageLoading = false;
+            return;
+        }
+        state.usageLoading = false;
+    }
+    drawUsage(body);
+}
+
+function rangeDays() {
+    const days = state.usage?.days || [];
+    const now = new Date();
+    const key = (d) => d.toISOString().slice(0, 10);
+    if (state.usageRange === '今天') return days.filter((d) => d.key === key(now));
+    const span = state.usageRange === '近7天' ? 7 : 30;
+    const from = new Date(now); from.setDate(now.getDate() - (span - 1));
+    const fromKey = key(from);
+    return days.filter((d) => d.key >= fromKey);
+}
+
+function drawUsage(body) {
+    const isToken = state.usageMetric === 'token';
+    const u = state.usage;
+    if (!u) return;
+    const days = rangeDays();
+    const sum = (arr, f) => arr.reduce((s, d) => s + f(d), 0);
+    const fmt = isToken ? fmtToken : fmtCredit;
+    const seg = (label, value, sub) => `<div class="summary-block"><div class="k">${label}</div>
+        <div class="v">${fmt(value)}</div><div class="s">${sub}</div></div>`;
+
+    body.innerHTML = `
+    <div class="row" style="margin-bottom:12px">
+        <div class="seg" id="range-seg">${['近30天', '近7天', '今天'].map((r) =>
+            `<button data-r="${r}" class="${state.usageRange === r ? 'active' : ''}">${r}</button>`).join('')}</div>
+        <span class="spacer"></span>
+        <span class="muted">扫描 ${u.fileCount} 个转录 · 命中 ${u.hitCount} 条 · 统计于 ${esc(u.generatedAt)}</span>
+    </div>
+    <div class="summary-band">
+        ${seg('总计（全时段）', isToken ? u.totalTokens : u.totalCredit, `${u.totalRequests} 次请求`)}
+        ${seg('今天', isToken ? sum(rangeDaysOf('今天'), d => d.total) : sum(rangeDaysOf('今天'), d => d.credit), '本地日期')}
+        ${seg('近 7 天', isToken ? sum(rangeDaysOf('近7天'), d => d.total) : sum(rangeDaysOf('近7天'), d => d.credit), '')}
+        ${seg('近 30 天', isToken ? sum(rangeDaysOf('近30天'), d => d.total) : sum(rangeDaysOf('近30天'), d => d.credit), '')}
+        ${isToken ? seg('缓存命中率', 0, '').replace(/<div class="v">.*?<\/div>/, `<div class="v">${(u.cacheHitRate * 100).toFixed(1)}%</div>`) : ''}
+    </div>
+    <div class="card">
+        <div class="row" style="margin-bottom:6px">
+            <h3 style="margin:0">每日${isToken ? ' Token' : '积分'}构成</h3><span class="spacer"></span>
+            ${isToken ? modelSelectHTML() : ''}
+        </div>
+        <div class="legend" id="legend"></div>
+        <div id="chart"></div>
+        <div class="muted" style="margin-top:6px">${isToken ? '左轴: Token（每格 100M）' : '左轴: 积分'} · 蓝系堆叠与 Mac 版同风格</div>
+    </div>
+    <div class="card"><h3>用量分布（按模型）</h3><div id="dist"></div></div>`;
+
+    $('range-seg').querySelectorAll('button').forEach((b) => {
+        b.onclick = () => { state.usageRange = b.dataset.r; drawUsage(body); };
+    });
+    const mf = $('model-filter');
+    if (mf) mf.onchange = () => { state.modelFilter = mf.value || ''; drawUsage(body); };
+    drawChart(days, isToken);
+    drawDist(days, isToken);
+}
+
+function rangeDaysOf(range) {
+    const save = state.usageRange;
+    state.usageRange = range;
+    const r = rangeDays();
+    state.usageRange = save;
+    return r;
+}
+
+function modelSelectHTML() {
+    const models = (state.usage?.models || []).map((m) => m.name);
+    return `<select id="model-filter" class="text" style="max-width:220px">
+        <option value="">所有模型</option>
+        ${models.map((m) => `<option value="${esc(m)}" ${state.modelFilter === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+    </select>`;
+}
+
+function drawChart(days, isToken) {
+    const W = 860, H = 240, axisW = 46, labelH = 18;
+    const plotH = H - labelH, plotW = W - axisW * 2;
+    const n = Math.max(1, days.length);
+    const cw = plotW / n;
+
+    const color = {
+        cache: '#175FA5', fresh: '#408CD9', output: '#94C2F0', line: '#7387A6',
+        palette: ['#073B6F', '#175FA5', '#2E7BC0', '#4A8FD9', '#7FB3E8'],
+        other: '#7A7A76',
+    };
+
+    let legend = '';
+    let seriesHTML = '';
+    let maxVal = 1;
+
+    if (isToken) {
+        legend = `<span><i class="dot" style="background:${color.cache}"></i>缓存读取</span>
+            <span><i class="dot" style="background:${color.fresh}"></i>新增输入</span>
+            <span><i class="dot" style="background:${color.output}"></i>输出</span>
+            <span><i class="dot" style="background:${color.line};border-radius:0;height:2px;width:14px;vertical-align:2px"></i>调用次数（虚线·右轴）</span>`;
+        maxVal = Math.max(1, ...days.map((d) => d.total));
+        const axisMax = Math.max(1e8, Math.ceil(maxVal / 1e8) * 1e8);
+        const grid = [];
+        for (let v = 0; v <= axisMax + 1; v += 1e8) grid.push(v);
+        const y = (v) => plotH * (1 - v / axisMax);
+        days.forEach((d, i) => {
+            const x = axisW + cw * i + cw * 0.225;
+            const bw = Math.min(30, cw * 0.55);
+            const cache = Math.min(d.cacheRead, d.total);
+            const fresh = Math.max(0, d.input - d.cacheRead);
+            const out = d.output;
+            let cy = plotH;
+            [[cache, color.cache], [fresh, color.fresh], [out, color.output]].forEach(([v, c]) => {
+                const h = plotH * (v / axisMax);
+                cy -= h;
+                seriesHTML += `<rect x="${x}" y="${cy}" width="${bw}" height="${Math.max(0, h)}" fill="${c}"/>`;
+            });
+        });
+        const maxCalls = Math.max(1, ...days.map((d) => d.requests));
+        let path = '';
+        days.forEach((d, i) => {
+            const px = axisW + cw * (i + 0.5);
+            const py = plotH * (1 - d.requests / maxCalls);
+            path += (i === 0 ? 'M' : 'L') + px.toFixed(1) + ' ' + py.toFixed(1) + ' ';
+        });
+        seriesHTML += `<path d="${path}" stroke="${color.line}" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/>`;
+        const ticks = grid.map((v) => `
+            <text x="${axisW - 5}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#9a978f">${fmtTokenCompact(v)}</text>
+            <line x1="${axisW}" x2="${W - axisW}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,0.05)"/>`).join('');
+        const labels = days.map((d, i) => {
+            const k = d.key.slice(5).replace('-', '/');
+            return `<text x="${axisW + cw * (i + 0.5)}" y="${plotH + 13}" text-anchor="middle" font-size="9" fill="#9a978f">${k}</text>`;
+        }).join('');
+        $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%">${ticks}${seriesHTML}${labels}</svg>`;
+        return;
+    }
+
+    // 积分页：按模型堆叠（前 5 + 其他）
+    const models = (state.usage?.models || []).map((m) => m.name);
+    const top5 = models.slice(0, 5);
+    const segColor = (name) => name === '其他' ? color.other : color.palette[Math.min(top5.indexOf(name), 4)];
+    const perDay = days.map((d) => {
+        const segs = top5.map((m) => ({ name: m, v: modelDayValue(m, d.key) }));
+        let known = segs.reduce((s, x) => s + x.v, 0);
+        segs.push({ name: '其他', v: Math.max(0, d.credit - known) });
+        return { key: d.key, segs: segs.filter((s) => s.v > 0), requests: d.requests };
+    });
+    maxVal = Math.max(1, ...perDay.map((p) => p.segs.reduce((s, x) => s + x.v, 0)));
+    const y = (v) => plotH * (1 - v / maxVal);
+    legend = top5.map((m, i) => `<span><i class="dot" style="background:${color.palette[Math.min(i, 4)]}"></i>${esc(m)}</span>`).join('') +
+        `<span><i class="dot" style="background:${color.other}"></i>其他</span>`;
+    perDay.forEach((p, i) => {
+        const x = axisW + cw * i + cw * 0.225;
+        const bw = Math.min(30, cw * 0.55);
+        let cy = plotH;
+        p.segs.forEach((s) => {
+            const h = plotH * (s.v / maxVal);
+            cy -= h;
+            seriesHTML += `<rect x="${x}" y="${cy}" width="${bw}" height="${Math.max(0, h)}" fill="${segColor(s.name)}"/>`;
+        });
+    });
+    const maxCalls = Math.max(1, ...perDay.map((p) => p.requests));
+    let path = '';
+    perDay.forEach((p, i) => {
+        const px = axisW + cw * (i + 0.5);
+        const py = plotH * (1 - p.requests / maxCalls);
+        path += (i === 0 ? 'M' : 'L') + px.toFixed(1) + ' ' + py.toFixed(1) + ' ';
+    });
+    seriesHTML += `<path d="${path}" stroke="${color.line}" stroke-width="1.5" fill="none" stroke-dasharray="4 3"/>`;
+    const gridCount = 3;
+    const ticks = Array.from({ length: gridCount }, (_, i) => {
+        const v = maxVal * (gridCount - 1 - i) / (gridCount - 1);
+        return `<text x="${axisW - 5}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#9a978f">${fmtCreditCompact(v)}</text>
+            <line x1="${axisW}" x2="${W - axisW}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,0.05)"/>`;
+    }).join('');
+    const labels = perDay.map((p, i) =>
+        `<text x="${axisW + cw * (i + 0.5)}" y="${plotH + 13}" text-anchor="middle" font-size="9" fill="#9a978f">${p.key.slice(5).replace('-', '/')}</text>`).join('');
+    $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%">${ticks}${seriesHTML}${labels}</svg>`;
+    $('legend').innerHTML = legend;
+}
+
+function modelDayValue(model, day) {
+    const md = (state.usage?.modelDays || []).find((m) => m.model === model);
+    if (!md) return 0;
+    const v = md.days[day];
+    return v ? v[2] : 0; // [requests, tokens, credit]
+}
+
+function drawDist(days, isToken) {
+    const dayKeys = new Set(days.map((d) => d.key));
+    const rows = (state.usage?.modelDays || []).map((m) => {
+        let requests = 0, tokens = 0, credit = 0;
+        Object.entries(m.days).forEach(([k, v]) => {
+            if (!dayKeys.has(k)) return;
+            requests += v[0]; tokens += v[1]; credit += v[2];
+        });
+        return { name: m.model, requests, tokens, credit };
+    }).filter((r) => r.requests > 0 || r.tokens > 0 || r.credit > 0)
+      .sort((a, b) => (isToken ? b.tokens - a.tokens : b.credit - a.credit));
+    const total = rows.reduce((s, r) => s + (isToken ? r.tokens : r.credit), 0);
+    const fmt = isToken ? fmtToken : fmtCredit;
+    $('dist').innerHTML = rows.length === 0
+        ? '<div class="muted">当前范围内没有模型数据。</div>'
+        : `<table class="list"><thead><tr><th>模型</th><th class="num">请求</th><th class="num">${isToken ? 'Token' : '积分'}</th><th class="num">占比</th></tr></thead><tbody>` +
+          rows.map((r) => {
+              const frac = total > 0 ? (isToken ? r.tokens : r.credit) / total : 0;
+              return `<tr><td>${esc(r.name)}</td><td class="num muted">${r.requests}</td>
+                  <td class="num">${fmt(isToken ? r.tokens : r.credit)}</td><td class="num muted">${(frac * 100).toFixed(1)}%</td></tr>`;
+          }).join('') + '</tbody></table>';
+}
+
+// ---------- 工具 ----------
+function debounce(fn, ms) {
+    let t;
+    return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+// ---------- 启动 ----------
+async function boot() {
+    try { state.env = await DetectEnvironment(); } catch (e) { state.env = null; }
+    try { state.accounts = (await GetAccounts()) || []; } catch (e) { state.accounts = []; }
+    if (state.env?.currentName && state.env?.currentUID) {
+        const cur = state.accounts.find((a) => a.id === state.env.currentUID);
+        if (cur) cur.nickname = state.env.currentName;
+    }
+    renderNav();
+    switchTab('sessions');
+}
+
+$('btn-reload').onclick = () => {
+    state.usage = null;
+    boot();
+};
+
+boot();

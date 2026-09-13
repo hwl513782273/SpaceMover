@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>SpaceMover</title>
+</head>
+<body>
+<div id="root">
+    <aside id="sidebar">
+        <div class="brand">
+            <svg class="brand-icon" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+                <rect x="2" y="2" width="20" height="20" rx="6" fill="#0C447C"/>
+                <path d="M7 12h8M12 8.5 15.5 12 12 15.5" stroke="#B5D4F4" stroke-width="1.8"
+                      fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <div>
+                <div class="brand-name">SpaceMover</div>
+                <div class="brand-sub" id="brand-sub">Windows 版</div>
+            </div>
+        </div>
+        <nav id="nav"></nav>
+        <div class="sidebar-footer">
+            <span id="app-version">v1.3.0-wip</span>
+            <button id="btn-reload" title="刷新数据">⟳</button>
+        </div>
+    </aside>
+    <main id="content">
+        <header id="page-header">
+            <div>
+                <h1 id="page-title"></h1>
+                <p id="page-subtitle"></p>
+            </div>
+        </header>
+        <div id="page-body"></div>
+    </main>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

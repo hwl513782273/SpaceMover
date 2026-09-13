@@ -8,6 +8,8 @@ import SwiftUI
 struct UsageView: View {
     @ObservedObject var model: UsageViewModel
     let metric: UsageViewModel.Metric
+    /// 悬停的柱子下标（Token 页堆叠图气泡）
+    @State private var hoveredColumn: Int?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,6 +35,10 @@ struct UsageView: View {
         }
         .onAppear {
             if !model.hasCache || DebugSelfie.forceRescan { Task { await model.rescan() } }
+            // 自检钩子：SM_HOVER=<柱下标> 模拟悬停，验证明细气泡
+            if let raw = ProcessInfo.processInfo.environment["SM_HOVER"], let index = Int(raw) {
+                hoveredColumn = index
+            }
         }
     }
 
@@ -129,13 +135,173 @@ struct UsageView: View {
 
     // MARK: 图表
 
+    @ViewBuilder
     private var chartCard: some View {
+        if metric == .token {
+            tokenChartCard
+        } else {
+            creditChartCard
+        }
+    }
+
+    // 堆叠柱配色（对齐参考截图的绿系）
+    private var cacheColor: Color { Color(red: 0.06, green: 0.62, blue: 0.42) }
+    private var freshColor: Color { Color(red: 0.36, green: 0.82, blue: 0.63) }
+    private var outputColor: Color { Color(red: 0.72, green: 0.89, blue: 0.80) }
+    private var callsColor: Color { Color(red: 0.45, green: 0.53, blue: 0.65) }
+
+    /// Token 页：绿系堆叠柱（每日 Token 构成）+ 虚线调用次数（右轴）+ 悬停明细气泡
+    private var tokenChartCard: some View {
+        let series = model.contributions(in: model.span, model: model.modelFilter)
+        let maxToken = max(1, series.map(\.total).max() ?? 1)
+        let maxCalls = max(1, series.map(\.requests).max() ?? 1)
+        let sumToken = series.reduce(0) { $0 + $1.total }
+        let sumCalls = series.reduce(0) { $0 + $1.requests }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("每日 Token 构成 · 调用次数")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Picker("", selection: $model.modelFilter) {
+                    Text("所有模型").tag(String?.none)
+                    ForEach(model.availableModels, id: \.self) { name in
+                        Text(name).tag(String?.some(name))
+                    }
+                }
+                .pickerStyle(.menu)
+                .frame(width: 190)
+                Picker("", selection: $model.span) {
+                    ForEach(UsageViewModel.Span.allCases) { span in
+                        Text(span.rawValue).tag(span)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+            }
+
+            HStack(spacing: 14) {
+                legendDot(cacheColor, "缓存读取")
+                legendDot(freshColor, "新增输入")
+                legendDot(outputColor, "输出")
+                legendLine(callsColor, "调用次数")
+                Spacer()
+                Text("左轴: Token · 右轴: 调用次数")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+
+            GeometryReader { geo in
+                let width = geo.size.width
+                let totalHeight = geo.size.height
+                let axisW: CGFloat = 46
+                let labelH: CGFloat = 16
+                let plotH = totalHeight - labelH
+                let plotW = width - axisW * 2
+                let n = max(1, series.count)
+                let cw = plotW / CGFloat(n)
+
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: 0) {
+                        ZStack {
+                            HStack(alignment: .bottom, spacing: 0) {
+                                ForEach(series.indices, id: \.self) { i in
+                                    let c = series[i]
+                                    let barW = min(30, cw * 0.55)
+                                    VStack(spacing: 0) {
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(outputColor)
+                                            .frame(height: plotH * CGFloat(c.output) / CGFloat(maxToken))
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(freshColor)
+                                            .frame(height: plotH * CGFloat(c.freshInput) / CGFloat(maxToken))
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(cacheColor)
+                                            .frame(height: plotH * CGFloat(c.cacheRead) / CGFloat(maxToken))
+                                    }
+                                    .frame(width: barW)
+                                    .frame(maxHeight: .infinity, alignment: .bottom)
+                                    .frame(width: cw, height: plotH, alignment: .bottom)
+                                    .contentShape(Rectangle())
+                                    .onHover { inside in
+                                        if inside {
+                                            hoveredColumn = i
+                                        } else if hoveredColumn == i {
+                                            hoveredColumn = nil
+                                        }
+                                    }
+                                }
+                            }
+                            Canvas { context, size in
+                                guard series.count > 1 else { return }
+                                var path = Path()
+                                for (i, c) in series.enumerated() {
+                                    let x = size.width * (CGFloat(i) + 0.5) / CGFloat(series.count)
+                                    let y = size.height * (1 - CGFloat(c.requests) / CGFloat(maxCalls))
+                                    if i == 0 {
+                                        path.move(to: CGPoint(x: x, y: y))
+                                    } else {
+                                        path.addLine(to: CGPoint(x: x, y: y))
+                                    }
+                                }
+                                context.stroke(
+                                    path,
+                                    with: .color(callsColor),
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                                )
+                            }
+                            .allowsHitTesting(false)
+                        }
+                        .frame(height: plotH)
+
+                        HStack(spacing: 0) {
+                            ForEach(series) { c in
+                                Text(UsageFormat.shortKey(c.key))
+                                    .font(.system(size: 9))
+                                    .foregroundColor(c.key == model.currentBucketKey ? .orange : .secondary)
+                                    .lineLimit(1)
+                                    .frame(width: cw)
+                            }
+                        }
+                        .frame(height: labelH)
+                    }
+
+                    // 左右轴刻度
+                    HStack(spacing: 0) {
+                        axisTicks(maxValue: maxToken, count: 3, format: { UsageFormat.compact($0) })
+                            .frame(width: axisW, height: plotH)
+                        Spacer(minLength: 0)
+                        axisTicks(maxValue: Double(maxCalls), count: 3, format: { "\(Int(($0).rounded()))" })
+                            .frame(width: axisW, height: plotH)
+                    }
+                    .allowsHitTesting(false)
+
+                    // 悬停明细气泡
+                    if let i = hoveredColumn, i < series.count {
+                        let cx = axisW + cw * (CGFloat(i) + 0.5)
+                        contributionTooltip(series[i])
+                            .offset(x: min(max(2, cx - 108), max(2, width - 224)), y: 2)
+                            .zIndex(10)
+                    }
+                }
+            }
+            .frame(height: 238)
+
+            usageFooter("\(model.span.rawValue)合计 \(UsageFormat.human(sumToken)) Token · \(sumCalls) 次调用")
+        }
+        .usageCard()
+    }
+
+    /// 积分页：保持单色柱（积分没有输入/输出构成），共用底部合计行
+    private var creditChartCard: some View {
         let series = model.allBuckets(for: metric)
         let maxValue = max(1, series.map(\.total).max() ?? 1)
         let highlight = model.currentBucketKey
+        let sumCredit = series.reduce(0) { $0 + $1.credit }
+        let sumCalls = series.reduce(0) { $0 + $1.requests }
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Text("按天 · \(model.span.rawValue)")
+                Text("每日积分消耗")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Picker("", selection: $model.span) {
@@ -145,7 +311,7 @@ struct UsageView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 210)
+                .frame(width: 220)
             }
 
             GeometryReader { geo in
@@ -170,8 +336,98 @@ struct UsageView: View {
                 }
             }
             .frame(height: 172)
+
+            usageFooter("\(model.span.rawValue)合计 \(UsageFormat.credit(sumCredit)) 积分 · \(sumCalls) 次调用")
         }
         .usageCard()
+    }
+
+    private func axisTicks(maxValue: Double, count: Int, format: @escaping (Double) -> String) -> some View {
+        VStack(alignment: .center, spacing: 0) {
+            ForEach(0..<count, id: \.self) { step in
+                let value = maxValue * Double(count - 1 - step) / Double(max(1, count - 1))
+                Text(format(value))
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .frame(maxHeight: .infinity, alignment: step == 0 ? .top : (step == count - 1 ? .bottom : .center))
+            }
+        }
+    }
+
+    private func legendDot(_ color: Color, _ name: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(name).font(.system(size: 10)).foregroundColor(.secondary)
+        }
+    }
+
+    private func legendLine(_ color: Color, _ name: String) -> some View {
+        HStack(spacing: 4) {
+            Canvas { context, size in
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: size.height / 2))
+                path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+            }
+            .frame(width: 16, height: 6)
+            Text(name).font(.system(size: 10)).foregroundColor(.secondary)
+        }
+    }
+
+    private func tooltipRow(_ color: Color, _ name: String, _ value: Double, _ total: Double) -> some View {
+        let percent = total > 0 ? value / total : 0
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(name).font(.system(size: 10)).foregroundColor(.secondary)
+            Spacer()
+            Text("\(UsageFormat.human(value)) Token (\(String(format: "%.1f%%", percent * 100)))")
+                .font(.system(size: 10))
+                .monospacedDigit()
+        }
+    }
+
+    private func contributionTooltip(_ c: UsageViewModel.DayContribution) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(UsageFormat.longKey(c.key))
+                .font(.system(size: 12, weight: .medium))
+            HStack {
+                Text("Token 总量").font(.system(size: 10)).foregroundColor(.secondary)
+                Spacer()
+                Text("\(UsageFormat.human(c.total)) Token")
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+            }
+            Divider().opacity(0.35)
+            tooltipRow(cacheColor, "缓存读取", c.cacheRead, c.total)
+            tooltipRow(freshColor, "新增输入", c.freshInput, c.total)
+            tooltipRow(outputColor, "输出", c.output, c.total)
+            Divider().opacity(0.35)
+            HStack {
+                Text("调用次数").font(.system(size: 10)).foregroundColor(.secondary)
+                Spacer()
+                Text("\(c.requests) 次").font(.system(size: 10)).monospacedDigit()
+            }
+        }
+        .padding(10)
+        .frame(width: 216, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 0.5)
+        )
+    }
+
+    private func usageFooter(_ text: String) -> some View {
+        HStack {
+            Text(text).font(.system(size: 10)).foregroundColor(.secondary)
+            Spacer()
+            if let snap = model.snapshot {
+                Text("数据覆盖至 \(UsageFormat.shortDateTime(snap.generatedAt))")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+        }
     }
 
     // MARK: 用量分布（按模型）

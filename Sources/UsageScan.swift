@@ -91,8 +91,7 @@ enum UsageFormat {
     }
 
     /// 2026-09-13 → 9/13 ；2026-W37 → W37 ；2026-09 → 9月
-    static func shortKey(_ key: String) -> String {
-        // ⚠️ 不能用 split(separator: "-W")：String 版分隔符是 macOS 13+，本项目最低 12
+    static func shortKey(_ key: String) -> String {        // ⚠️ 不能用 split(separator: "-W")：String 版分隔符是 macOS 13+，本项目最低 12
         if key.contains("-W"), let dash = key.firstIndex(of: "-") {
             return "W" + key[key.index(after: dash)...].dropFirst()
         }
@@ -118,6 +117,14 @@ enum UsageFormat {
         if d >= 1_048_576 { return String(format: "%.1f MB", d / 1_048_576) }
         if d >= 1_024 { return String(format: "%.0f KB", d / 1_024) }
         return "\(value) B"
+    }
+
+    /// 数据覆盖至：09/13 22:47
+    static func shortDateTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MM/dd HH:mm"
+        return formatter.string(from: date)
     }
 }
 
@@ -162,7 +169,7 @@ enum UsageScan {
     /// dayKey → 7 槽小计（见文件头注释）
     typealias DayNumbers = [String: [Double]]
 
-    /// 模型名 → dayKey → [0]=请求数 [1]=token [2]=积分
+    /// 模型名 → dayKey → [0]=请求数 [1]=token [2]=积分 [3]=缓存读 [4]=输出
     typealias ModelNumbers = [String: [String: [Double]]]
 
     /// 单线程使用（scan 内），所以静态 formatter 是安全的
@@ -309,14 +316,12 @@ enum UsageScan {
         }
     }
 
-    /// 按模型合并：[0]=请求数 [1]=token [2]=积分
+    /// 按模型合并：[0]=请求数 [1]=token [2]=积分 [3]=缓存读 [4]=输出
     private static func merge(_ source: ModelNumbers, into target: inout ModelNumbers) {
         for (model, days) in source {
             for (key, row) in days {
-                var acc = target[model]?[key] ?? [0, 0, 0]
-                acc[0] += row[0]
-                acc[1] += row[1]
-                acc[2] += row[2]
+                var acc = target[model]?[key] ?? [0, 0, 0, 0, 0]
+                for i in 0..<5 where i < row.count { acc[i] += row[i] }
                 target[model, default: [:]][key] = acc
             }
         }
@@ -380,10 +385,12 @@ enum UsageScan {
                         days[key] = row
 
                         let model = modelName(from: dict)
-                        var mrow = models[model]?[key] ?? [0, 0, 0]
+                        var mrow = models[model]?[key] ?? [0, 0, 0, 0, 0]
                         mrow[0] += 1
                         mrow[1] += numbers.total
                         mrow[2] += numbers.credit
+                        mrow[3] += numbers.cache
+                        mrow[4] += numbers.output
                         models[model, default: [:]][key] = mrow
 
                         hits += 1
@@ -486,8 +493,8 @@ enum UsageScanStore {
 
     static func loadSnapshot() -> UsageSnapshot? {
         let dict = BenefitStore.readDictionary(url)
-        // 版本不匹配（如 v2 没有 modelDays）→ 视为无缓存，强制全量重扫
-        guard Int(JSONPath.int(dict["version"]) ?? 0) == 3 else { return nil }
+        // 版本不匹配（如 v3 的模型行没有缓存读/输出）→ 视为无缓存，强制全量重扫
+        guard Int(JSONPath.int(dict["version"]) ?? 0) == 4 else { return nil }
         guard let generated = JSONPath.int(dict["generatedAt"]), generated > 0 else { return nil }
         return UsageSnapshot(
             generatedAt: Date(timeIntervalSince1970: Double(generated) / 1_000),
@@ -501,7 +508,7 @@ enum UsageScanStore {
         )
     }
 
-    /// 持久化格式：{ 模型名: [ {key, requests, tokens, credit}, … ] }
+    /// 持久化格式：{ 模型名: [ {key, requests, tokens, credit, cacheRead, output}, … ] }
     private static func modelDays(fromRaw raw: Any?) -> UsageScan.ModelNumbers {
         guard let outer = raw as? [String: Any] else { return [:] }
         var out: UsageScan.ModelNumbers = [:]
@@ -514,6 +521,8 @@ enum UsageScanStore {
                     JSONPath.double(row["requests"]) ?? 0,
                     JSONPath.double(row["tokens"]) ?? 0,
                     JSONPath.double(row["credit"]) ?? 0,
+                    JSONPath.double(row["cacheRead"]) ?? 0,
+                    JSONPath.double(row["output"]) ?? 0,
                 ]
             }
             out[model] = days
@@ -525,7 +534,14 @@ enum UsageScanStore {
         var out: [String: Any] = [:]
         for (model, days) in modelDays {
             out[model] = days.map { key, row in
-                ["key": key, "requests": row[0], "tokens": row[1], "credit": row[2]]
+                [
+                    "key": key,
+                    "requests": row.count > 0 ? row[0] : 0,
+                    "tokens": row.count > 1 ? row[1] : 0,
+                    "credit": row.count > 2 ? row[2] : 0,
+                    "cacheRead": row.count > 3 ? row[3] : 0,
+                    "output": row.count > 4 ? row[4] : 0,
+                ]
             }
             .sorted { ($0["key"] as? String ?? "") < ($1["key"] as? String ?? "") }
         }
@@ -534,6 +550,8 @@ enum UsageScanStore {
 
     static func loadFileCache() -> [String: UsageScan.FileCacheEntry] {
         let dict = BenefitStore.readDictionary(url)
+        // ⚠️ 版本闸门：格式版本不一致时必须整包作废，否则旧条目会按新格式缺槽复用
+        guard Int(JSONPath.int(dict["version"]) ?? 0) == 4 else { return [:] }
         guard let raw = dict["files"] as? [String: Any] else { return [:] }
         var out: [String: UsageScan.FileCacheEntry] = [:]
         out.reserveCapacity(raw.count)
@@ -557,7 +575,7 @@ enum UsageScanStore {
                     for (key, numbers) in rawEntries {
                         guard let list = numbers as? [Any] else { continue }
                         let doubles = list.map { JSONPath.double($0) ?? 0 }
-                        if doubles.count >= 3 { entries[key] = Array(doubles.prefix(3)) }
+                        if doubles.count >= 5 { entries[key] = Array(doubles.prefix(5)) }
                     }
                     models[model] = entries
                 }
@@ -581,7 +599,7 @@ enum UsageScanStore {
             ]
         }
         BenefitStore.write([
-            "version": 3,
+            "version": 4,
             "generatedAt": Int64(snapshot.generatedAt.timeIntervalSince1970 * 1_000),
             "fileCount": snapshot.fileCount,
             "hitCount": snapshot.hitCount,

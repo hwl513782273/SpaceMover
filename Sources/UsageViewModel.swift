@@ -8,16 +8,16 @@ import Combine
 final class UsageViewModel: ObservableObject {
     /// 时间范围：图表与明细都按天分桶，只显示该范围内的日子（缺数据的日子补零）
     enum Span: String, CaseIterable, Identifiable {
-        case today = "今天"
-        case last7 = "近 7 天"
         case last30 = "近 30 天"
+        case last7 = "近 7 天"
+        case today = "今天"
         var id: String { rawValue }
 
         var rangeDays: Int {
             switch self {
-            case .today: return 1
-            case .last7: return 7
             case .last30: return 30
+            case .last7: return 7
+            case .today: return 1
             }
         }
     }
@@ -53,8 +53,21 @@ final class UsageViewModel: ObservableObject {
         var id: String { name }
     }
 
+    /// 单日 Token 构成（堆叠柱数据源；缓存读已含在输入内，新增输入 = 输入 - 缓存读）
+    struct DayContribution: Identifiable {
+        var key: String
+        var cacheRead: Double
+        var freshInput: Double
+        var output: Double
+        var requests: Int
+        var total: Double
+        var id: String { key }
+    }
+
     @Published var snapshot: UsageSnapshot?
     @Published var span: Span = .last7
+    /// 图表的模型筛选（nil = 所有模型；仅 Token 页图表使用）
+    @Published var modelFilter: String?
     @Published var scanning = false
     @Published var progressText = ""
     @Published var progressFraction: Double = 0
@@ -221,6 +234,51 @@ final class UsageViewModel: ObservableObject {
             .sorted {
                 (metric == .token ? $0.tokens : $0.credit) > (metric == .token ? $1.tokens : $1.credit)
             }
+    }
+
+    /// 可选的模型筛选列表（按累计 token 降序）
+    var availableModels: [String] {
+        guard let modelDays = snapshot?.modelDays else { return [] }
+        return modelDays
+            .map { name, days in (name, days.values.reduce(0) { $0 + ($1.count > 1 ? $1[1] : 0) }) }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
+    }
+
+    /// 每日 Token 构成（堆叠柱 + 调用次数线），按范围补零；可按单模型过滤
+    func contributions(in range: Span, model name: String?) -> [DayContribution] {
+        let keys = Self.dayKeysBack(range.rangeDays)
+        if let name {
+            let days = snapshot?.modelDays[name] ?? [:]
+            return keys.map { key in
+                let row = days[key] ?? [0, 0, 0, 0, 0]
+                let tokens = row.count > 1 ? row[1] : 0
+                let cache = row.count > 3 ? row[3] : 0
+                let output = row.count > 4 ? row[4] : 0
+                return DayContribution(
+                    key: key,
+                    cacheRead: cache,
+                    freshInput: max(0, tokens - cache - output),
+                    output: output,
+                    requests: Int(row.count > 0 ? row[0] : 0),
+                    total: tokens
+                )
+            }
+        }
+        let map = Dictionary(dayBuckets(for: .token).map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return keys.map { key in
+            let bucket = map[key]
+            let cache = bucket?.cacheRead ?? 0
+            let input = bucket?.input ?? 0
+            return DayContribution(
+                key: key,
+                cacheRead: cache,
+                freshInput: max(0, input - cache),
+                output: bucket?.output ?? 0,
+                requests: bucket?.requests ?? 0,
+                total: bucket?.total ?? 0
+            )
+        }
     }
 
     // MARK: 辅助

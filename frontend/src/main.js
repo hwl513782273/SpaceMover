@@ -3,7 +3,7 @@ import './app.css';
 import { DetectEnvironment, GetAccounts, GetSessions, ScanUsage,
     TransferDefaultExportName, TransferPickExportFile, TransferExport,
     TransferPickArchive, TransferPreview, TransferCancelPreview, TransferExecute,
-    IsWorkBuddyRunning } from '../wailsjs/go/main/App';
+    IsWorkBuddyRunning, ListSwitchIdentities, SwitchAccount } from '../wailsjs/go/main/App';
 
 // ---------- 状态 ----------
 const state = {
@@ -163,7 +163,7 @@ async function loadSessions() {
         </tr>`).join('') + '</tbody></table>';
 }
 
-// ---------- 账号页 ----------
+// ---------- 账号页（总览 + 账号切换，与 Mac 端同规格） ----------
 async function renderAccounts(body) {
     body.innerHTML = '<div class="card muted">加载中…</div>';
     let accounts = [];
@@ -175,16 +175,142 @@ async function renderAccounts(body) {
         body.innerHTML = '<div class="card"><div class="placeholder">数据库里还没有任何会话。</div></div>';
         return;
     }
-    body.innerHTML = accounts.map((a) => `
-        <div class="card">
+    let identities = [];
+    try { identities = (await ListSwitchIdentities()) || []; } catch (e) { identities = []; }
+    const idByUid = {};
+    identities.forEach((it) => { idByUid[it.userID] = it; });
+
+    const cards = accounts.map((a) => {
+        const id = idByUid[a.id];
+        const canSwitch = !a.isCurrent && !!id && id.hasToken;
+        const switchHint = a.isCurrent ? '' : (!id
+            ? 'title="本机没有该账号的登录身份，无法切换"'
+            : (!id.hasToken ? 'title="该身份文件里没有登录凭据，无法切换"' : 'title="切换到这个账号（切换前会让你选择要带走哪些对话）"'));
+        return `<div class="card">
             <div class="row">
                 <div>
                     <div style="font-size:14px;font-weight:500">${esc(a.nickname)} ${a.isCurrent ? '<span class="chip green">当前账号</span>' : ''}</div>
                     <div class="muted mono" style="margin-top:3px">${esc(a.maskedID)}</div>
                     <div class="muted" style="margin-top:3px">${a.sessionCount} 个对话 · 上次使用 ${esc(a.lastActivity)}</div>
+                    ${id && !a.isCurrent ? `<div class="muted" style="margin-top:3px">身份来源：${esc(id.sourceLabel)}${id.tokenExpiry ? ` · 凭据可用至 ${esc(id.tokenExpiry)}` : ''}</div>` : ''}
                 </div>
+                <span class="spacer"></span>
+                ${!a.isCurrent ? `<button class="acc-switch" data-uid="${esc(a.id)}" data-name="${esc(a.nickname)}" ${canSwitch ? '' : 'disabled'} ${switchHint}>切换</button>` : ''}
             </div>
-        </div>`).join('');
+        </div>`;
+    }).join('');
+    body.innerHTML = cards + `<div id="acc-switch-panel"></div>`;
+
+    body.querySelectorAll('.acc-switch').forEach((btn) => {
+        btn.onclick = () => openSwitchPanel(btn.dataset.uid, btn.dataset.name);
+    });
+    if (state.switchTarget) drawSwitchPanel();
+}
+
+async function openSwitchPanel(uid, name) {
+    state.switchTarget = { uid, name };
+    state.switchSessions = null;
+    drawSwitchPanel();
+    try {
+        const cur = state.env?.currentUID || '';
+        state.switchSessions = (await GetSessions(cur, '', false)) || [];
+    } catch (e) { state.switchSessions = []; }
+    state.switchSelected = new Set(state.switchSessions.map((s) => s.id)); // 默认全选（与 Mac 一致）
+    drawSwitchPanel();
+}
+
+async function drawSwitchPanel() {
+    const panel = $('acc-switch-panel');
+    if (!panel) return;
+    const t = state.switchTarget;
+    if (!t) { panel.innerHTML = ''; return; }
+    const identities = (await ListSwitchIdentities().catch(() => [])) || [];
+    const id = identities.find((it) => it.userID === t.uid);
+    const sessions = state.switchSessions;
+    const n = state.switchSelected ? state.switchSelected.size : 0;
+
+    panel.innerHTML = `<div class="card" style="border-color:var(--accent)">
+        <h3>切换到「${esc(t.name)}」</h3>
+        <p class="muted" style="margin-bottom:4px">WorkBuddy 会先被关闭，再改用「${esc(t.name)}」的登录身份重新打开。</p>
+        ${id ? `<p class="muted" style="margin-bottom:4px">身份来源：${esc(id.sourceLabel)}${id.tokenExpiry ? ` · 该身份的登录凭据可用至 ${esc(id.tokenExpiry)}` : ''}。切换前会自动备份当前登录身份，随时可以切回来。</p>` : ''}
+        <div class="row" style="margin:10px 0 6px">
+            <div><b style="font-size:12px">要一起带过去的对话</b>
+                <div class="muted">下面都是当前账号的对话；不勾选的会留在原账号，切回来后仍然看得到。</div></div>
+            <span class="spacer"></span>
+            <button id="sw-all">全选</button><button id="sw-none">全不选</button>
+            <span class="muted">已选 ${n} / 共 ${(sessions || []).length}</span>
+        </div>
+        <div id="sw-list" class="muted">${sessions ? '' : '加载对话列表…'}</div>
+        <div class="row" style="margin-top:12px">
+            <button id="sw-cancel">取消</button>
+            <button id="sw-run" class="primary">${n === 0 ? '只切换账号' : `切换并带走 ${n} 个对话`}</button>
+            <span class="spacer"></span>
+            <span class="muted">执行前会自动：备份数据库 → 备份登录身份 → 事务迁移 → 换身份 → 重开 WorkBuddy</span>
+        </div>
+        <div id="sw-status" style="margin-top:8px"></div>
+    </div>`;
+    if (!sessions) return;
+    const list = $('sw-list');
+    list.innerHTML = sessions.length === 0
+        ? '<div class="placeholder">当前账号没有可带走的对话</div>'
+        : `<table class="list"><tbody>${sessions.map((s, i) => `<tr>
+            <td style="width:34px"><input type="checkbox" class="sw-sel" data-i="${i}" ${state.switchSelected.has(s.id) ? 'checked' : ''}/></td>
+            <td style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(s.title)}">${esc(s.title)}</td>
+            <td class="muted num" style="white-space:nowrap">${esc(s.updatedAt || s.UpdatedAt || '')}</td></tr>`).join('')}</tbody></table>`;
+    list.querySelectorAll('.sw-sel').forEach((cb) => {
+        cb.onchange = () => {
+            const s = sessions[+cb.dataset.i];
+            if (cb.checked) state.switchSelected.add(s.id); else state.switchSelected.delete(s.id);
+            drawSwitchPanelKeepList(cb);
+        };
+    });
+    $('sw-all').onclick = () => { state.switchSelected = new Set(sessions.map((s) => s.id)); drawSwitchPanel(); };
+    $('sw-none').onclick = () => { state.switchSelected = new Set(); drawSwitchPanel(); };
+    $('sw-cancel').onclick = () => { state.switchTarget = null; state.switchSessions = null; state.switchSelected = null; drawSwitchPanel(); };
+    $('sw-run').onclick = runSwitch;
+}
+
+// 勾选变化时只更新按钮文案与计数，不重画列表（避免滚动位置丢失）
+function drawSwitchPanelKeepList(keepCb) {
+    const t = state.switchTarget;
+    const sessions = state.switchSessions || [];
+    $('sw-run').textContent = state.switchSelected.size === 0 ? '只切换账号' : `切换并带走 ${state.switchSelected.size} 个对话`;
+    const counters = document.querySelectorAll('#acc-switch-panel .row .muted');
+    counters.forEach((el) => {
+        if (el.textContent.startsWith('已选')) el.textContent = `已选 ${state.switchSelected.size} / 共 ${sessions.length}`;
+    });
+    if (keepCb) keepCb.focus();
+}
+
+async function runSwitch() {
+    const t = state.switchTarget;
+    if (!t) return;
+    const ids = state.switchSelected ? Array.from(state.switchSelected) : [];
+    if (!confirm(`即将切换到「${t.name}」${ids.length ? `，并带走 ${ids.length} 个对话` : ''}。\nWorkBuddy 将被关闭并重新打开；登录身份与数据库都会先自动备份。继续？`)) return;
+    const status = $('sw-status');
+    $('sw-run').disabled = true;
+    status.innerHTML = '<span class="muted">正在切换…（停 WorkBuddy → 迁移对话 → 换身份 → 重开）</span>';
+    try {
+        const res = await SwitchAccount(t.uid, ids);
+        let html = `<div class="row" style="flex-wrap:wrap;gap:6px">
+            <span class="chip green">已切换到 ${esc(t.name)}</span>
+            ${res.migrated ? `<span class="chip">带走对话 ${res.migrated}</span>` : ''}
+            ${res.relaunched ? '<span class="chip green">WorkBuddy 已重开</span>' : '<span class="chip orange">请手动打开 WorkBuddy</span>'}
+        </div>
+        <p class="muted" style="margin-top:6px">身份备份：${esc(res.authBackupPath || '—')}${res.dbBackupPath ? `<br>数据库备份：${esc(res.dbBackupPath)}` : ''}</p>`;
+        if (res.warnings?.length) {
+            html += `<ul class="muted" style="margin:6px 0 0;padding-left:18px">${res.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>`;
+        }
+        status.innerHTML = html;
+        state.switchTarget = null;
+        state.switchSessions = null;
+        state.switchSelected = null;
+        // 账号页数据已变化，延迟刷新整页
+        setTimeout(() => { state.accounts = []; boot(); }, 2500);
+    } catch (e) {
+        status.innerHTML = `<div class="chip orange">切换失败：${esc(e)}</div>`;
+        $('sw-run').disabled = false;
+    }
 }
 
 // ---------- 用量页 ----------

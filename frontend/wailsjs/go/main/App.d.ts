@@ -12,7 +12,11 @@ export function Greet(arg1:string):Promise<string>;
 
 export function IsWorkBuddyRunning():Promise<boolean>;
 
+export function ListSwitchIdentities():Promise<Array<main.SwitchIdentityInfo>>;
+
 export function ScanUsage(arg1:boolean):Promise<main.UsageResult>;
+
+export function SwitchAccount(arg1:string,arg2:Array<string>):Promise<main.SwitchResult>;
 
 export function TransferCancelPreview():Promise<void>;
 

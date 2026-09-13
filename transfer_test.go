@@ -107,3 +107,17 @@ func TestDecodeMacArchive(t *testing.T) {
 	t.Logf("[MAC-SAMPLE] entries=%d new=%d conflict=%d cwds=%d autoGuessed=%d platform=%s exportedAt=%s",
 		len(p.Items), newCount, p.ConflictCount, len(p.SourceCwds), p.AutoGuessed, p.Platform, p.ExportedAt)
 }
+
+// TestListIdentities 只读验证身份枚举（Mac 上跑 = 枚举本机 auth 快照）
+func TestListIdentities(t *testing.T) {
+	a := NewApp()
+	ids := a.ListSwitchIdentities()
+	if len(ids) == 0 {
+		t.Log("本机没有可用身份（也可能正常）")
+		return
+	}
+	for _, it := range ids {
+		t.Logf("[IDENTITY] uid=%s nickname=%q source=%s modified=%s expiry=%s hasToken=%v",
+			it.UserID[:5]+"…", it.Nickname, it.SourceLabel, it.ModifiedAt, it.TokenExpiry, it.HasToken)
+	}
+}

@@ -78,6 +78,54 @@ export namespace main {
 	        this.deleted = source["deleted"];
 	    }
 	}
+	export class SwitchIdentityInfo {
+	    userID: string;
+	    nickname: string;
+	    sourceLabel: string;
+	    filePath: string;
+	    modifiedAt: string;
+	    tokenExpiry: string;
+	    modifiedMS: number;
+	    hasToken: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SwitchIdentityInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.userID = source["userID"];
+	        this.nickname = source["nickname"];
+	        this.sourceLabel = source["sourceLabel"];
+	        this.filePath = source["filePath"];
+	        this.modifiedAt = source["modifiedAt"];
+	        this.tokenExpiry = source["tokenExpiry"];
+	        this.modifiedMS = source["modifiedMS"];
+	        this.hasToken = source["hasToken"];
+	    }
+	}
+	export class SwitchResult {
+	    switchedTo: string;
+	    migrated: number;
+	    authBackupPath: string;
+	    dbBackupPath: string;
+	    relaunched: boolean;
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SwitchResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.switchedTo = source["switchedTo"];
+	        this.migrated = source["migrated"];
+	        this.authBackupPath = source["authBackupPath"];
+	        this.dbBackupPath = source["dbBackupPath"];
+	        this.relaunched = source["relaunched"];
+	        this.warnings = source["warnings"];
+	    }
+	}
 	export class TransferExecuteResult {
 	    insertedRows: number;
 	    replacedRows: number;

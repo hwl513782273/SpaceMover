@@ -22,8 +22,16 @@ export function IsWorkBuddyRunning() {
   return window['go']['main']['App']['IsWorkBuddyRunning']();
 }
 
+export function ListSwitchIdentities() {
+  return window['go']['main']['App']['ListSwitchIdentities']();
+}
+
 export function ScanUsage(arg1) {
   return window['go']['main']['App']['ScanUsage'](arg1);
+}
+
+export function SwitchAccount(arg1, arg2) {
+  return window['go']['main']['App']['SwitchAccount'](arg1, arg2);
 }
 
 export function TransferCancelPreview() {

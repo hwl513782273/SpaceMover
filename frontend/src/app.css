@@ -119,6 +119,19 @@ input.text, select {
 }
 input.text:focus { border-color: var(--accent); }
 
+button {
+    background: rgba(255,255,255,0.07); color: var(--text);
+    border: 1px solid var(--card-stroke); border-radius: 7px;
+    padding: 5px 14px; font-size: 12px; font-family: inherit;
+    cursor: pointer;
+}
+button:hover { background: rgba(255,255,255,0.11); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary {
+    background: var(--accent-deep); border-color: var(--accent-deep); color: #dbe9f7;
+}
+button.primary:hover { background: #1d6cb8; }
+
 .summary-band {
     display: flex; gap: 0; padding: 10px 14px;
     background: rgba(255,255,255,0.03);

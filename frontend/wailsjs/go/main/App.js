@@ -18,6 +18,38 @@ export function Greet(arg1) {
   return window['go']['main']['App']['Greet'](arg1);
 }
 
+export function IsWorkBuddyRunning() {
+  return window['go']['main']['App']['IsWorkBuddyRunning']();
+}
+
 export function ScanUsage(arg1) {
   return window['go']['main']['App']['ScanUsage'](arg1);
+}
+
+export function TransferCancelPreview() {
+  return window['go']['main']['App']['TransferCancelPreview']();
+}
+
+export function TransferDefaultExportName() {
+  return window['go']['main']['App']['TransferDefaultExportName']();
+}
+
+export function TransferExecute(arg1, arg2) {
+  return window['go']['main']['App']['TransferExecute'](arg1, arg2);
+}
+
+export function TransferExport(arg1, arg2) {
+  return window['go']['main']['App']['TransferExport'](arg1, arg2);
+}
+
+export function TransferPickArchive() {
+  return window['go']['main']['App']['TransferPickArchive']();
+}
+
+export function TransferPickExportFile(arg1) {
+  return window['go']['main']['App']['TransferPickExportFile'](arg1);
+}
+
+export function TransferPreview(arg1) {
+  return window['go']['main']['App']['TransferPreview'](arg1);
 }

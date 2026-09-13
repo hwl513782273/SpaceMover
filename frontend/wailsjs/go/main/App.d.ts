@@ -10,4 +10,20 @@ export function GetSessions(arg1:string,arg2:string,arg3:boolean):Promise<Array<
 
 export function Greet(arg1:string):Promise<string>;
 
+export function IsWorkBuddyRunning():Promise<boolean>;
+
 export function ScanUsage(arg1:boolean):Promise<main.UsageResult>;
+
+export function TransferCancelPreview():Promise<void>;
+
+export function TransferDefaultExportName():Promise<string>;
+
+export function TransferExecute(arg1:Record<string, string>,arg2:Record<string, boolean>):Promise<main.TransferExecuteResult>;
+
+export function TransferExport(arg1:Array<string>,arg2:string):Promise<main.TransferExportResult>;
+
+export function TransferPickArchive():Promise<string>;
+
+export function TransferPickExportFile(arg1:string):Promise<string>;
+
+export function TransferPreview(arg1:string):Promise<main.TransferPreviewResult>;

@@ -78,6 +78,126 @@ export namespace main {
 	        this.deleted = source["deleted"];
 	    }
 	}
+	export class TransferExecuteResult {
+	    insertedRows: number;
+	    replacedRows: number;
+	    keptLocalRows: number;
+	    messagesCopied: number;
+	    messagesKeptLocal: number;
+	    messagesBackedUp: number;
+	    unmappedCount: number;
+	    skippedByUser: number;
+	    backupPath: string;
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferExecuteResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.insertedRows = source["insertedRows"];
+	        this.replacedRows = source["replacedRows"];
+	        this.keptLocalRows = source["keptLocalRows"];
+	        this.messagesCopied = source["messagesCopied"];
+	        this.messagesKeptLocal = source["messagesKeptLocal"];
+	        this.messagesBackedUp = source["messagesBackedUp"];
+	        this.unmappedCount = source["unmappedCount"];
+	        this.skippedByUser = source["skippedByUser"];
+	        this.backupPath = source["backupPath"];
+	        this.warnings = source["warnings"];
+	    }
+	}
+	export class TransferExportResult {
+	    path: string;
+	    count: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferExportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.count = source["count"];
+	    }
+	}
+	export class TransferPreviewItem {
+	    id: string;
+	    title: string;
+	    cwd: string;
+	    kind: string;
+	    incomingUpdatedAt: string;
+	    localUpdatedAt: string;
+	    localTitle: string;
+	    suggestUseIncoming: boolean;
+	    hasMessages: boolean;
+	    messagesBytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferPreviewItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.cwd = source["cwd"];
+	        this.kind = source["kind"];
+	        this.incomingUpdatedAt = source["incomingUpdatedAt"];
+	        this.localUpdatedAt = source["localUpdatedAt"];
+	        this.localTitle = source["localTitle"];
+	        this.suggestUseIncoming = source["suggestUseIncoming"];
+	        this.hasMessages = source["hasMessages"];
+	        this.messagesBytes = source["messagesBytes"];
+	    }
+	}
+	export class TransferPreviewResult {
+	    items: TransferPreviewItem[];
+	    sourceCwds: string[];
+	    suggestedMapping: Record<string, string>;
+	    newCount: number;
+	    conflictCount: number;
+	    autoGuessed: number;
+	    exportedAt: string;
+	    platform: string;
+	    appVersion: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferPreviewResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = this.convertValues(source["items"], TransferPreviewItem);
+	        this.sourceCwds = source["sourceCwds"];
+	        this.suggestedMapping = source["suggestedMapping"];
+	        this.newCount = source["newCount"];
+	        this.conflictCount = source["conflictCount"];
+	        this.autoGuessed = source["autoGuessed"];
+	        this.exportedAt = source["exportedAt"];
+	        this.platform = source["platform"];
+	        this.appVersion = source["appVersion"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class UsageDay {
 	    key: string;
 	    requests: number;

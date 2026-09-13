@@ -1,6 +1,9 @@
 import './app.css';
 
-import { DetectEnvironment, GetAccounts, GetSessions, ScanUsage } from '../wailsjs/go/main/App';
+import { DetectEnvironment, GetAccounts, GetSessions, ScanUsage,
+    TransferDefaultExportName, TransferPickExportFile, TransferExport,
+    TransferPickArchive, TransferPreview, TransferCancelPreview, TransferExecute,
+    IsWorkBuddyRunning } from '../wailsjs/go/main/App';
 
 // ---------- 状态 ----------
 const state = {
@@ -15,6 +18,20 @@ const state = {
     usageMetric: 'token', // token | credit
     usageRange: '近30天',
     modelFilter: '',
+    transfer: {
+        accountFilter: '',
+        scopeWhole: true,
+        sessions: [],       // {id,title,updatedAt,selected}
+        sessionsLoading: false,
+        exportBusy: false,
+        preview: null,      // TransferPreviewResult
+        mapping: {},        // 源 cwd → 本机 slug/cwd（可编辑）
+        choices: {},        // sessionID → true(用包内/导入) | false(保留本机/跳过)
+        importBusy: false,
+        result: null,
+        note: '',
+        problem: '',
+    },
 };
 
 const NAV = [
@@ -30,7 +47,7 @@ const TITLES = {
     space: ['空间迁移', 'Windows 语义的磁盘空间整理（下一版）'],
     sessions: ['对话', '读写 %USERPROFILE%\\.workbuddy\\workbuddy.db · 只读模式'],
     accounts: ['账号', '本机所有 WorkBuddy 账号'],
-    transfer: ['会话转移', 'Mac ↔ Windows 双向互传 · Windows 端（下一版接入）'],
+    transfer: ['会话转移', 'Mac ↔ Windows 双向互传 · .wbsession v1 包格式两端通用'],
     tokenUsage: ['Token 用量', '统计转录 jsonl · 与 Mac 版同口径'],
     creditUsage: ['积分用量', 'providerData.rawUsage.credit · 逐条请求实际消耗'],
 };
@@ -89,7 +106,7 @@ function render() {
         case 'space': return renderPlaceholder(body, '空间迁移', 'macOS 版扫的是 /Applications 与应用沙盒；Windows 版将按 C 盘大文件 / 大目录扫描重新设计，下一版提供。');
         case 'sessions': return renderSessions(body);
         case 'accounts': return renderAccounts(body);
-        case 'transfer': return renderPlaceholder(body, '会话转移', 'Windows 端双向互传（导出 + 预检 + cwd 映射 + 冲突裁决）在下一版接入。包格式与 Mac 版完全一致（.wbsession v1），规格已冻结。');
+        case 'transfer': return renderTransfer(body);
         case 'tokenUsage': return renderUsage(body, 'token');
         case 'creditUsage': return renderUsage(body, 'credit');
     }
@@ -408,6 +425,272 @@ function drawDist(days, isToken) {
               return `<tr><td>${esc(r.name)}</td><td class="num muted">${r.requests}</td>
                   <td class="num">${fmt(isToken ? r.tokens : r.credit)}</td><td class="num muted">${(frac * 100).toFixed(1)}%</td></tr>`;
           }).join('') + '</tbody></table>';
+}
+
+// ---------- 会话转移页（与 Mac 端 TransferView 同流程：导出 → 预检 → cwd 映射 → 冲突裁决 → 执行） ----------
+
+// slug 规则与 Mac 端 SlugName 完全一致：\ 和 / 都当分隔符，去开头分隔符，其余 / 换 -
+function slugName(cwd) {
+    return cwd.replaceAll('\\', '/').replace(/^\/+/, '').replaceAll('/', '-');
+}
+// 与 Mac 端 MappedCwd 一致：先整 cwd 精确命中，再最长前缀命中
+function mappedCwd(cwd, mapping) {
+    if (mapping[cwd]) return mapping[cwd];
+    let bk = '', bv = '';
+    for (const [k, v] of Object.entries(mapping)) {
+        if (!k || k === cwd || !v) continue;
+        if (cwd.startsWith(k) && k.length > bk.length) { bk = k; bv = v; }
+    }
+    return bk ? bv + cwd.slice(bk.length) : cwd;
+}
+
+async function renderTransfer(body) {
+    const t = state.transfer;
+    body.innerHTML = `
+    <div class="card">
+        <div class="row" style="margin-bottom:10px">
+            <h3 style="margin:0">导出会话 → .wbsession</h3><span class="spacer"></span>
+            <span class="muted" id="tr-exp-status"></span>
+        </div>
+        <div class="row" style="margin-bottom:10px">
+            <select id="tr-account" class="text" style="max-width:260px"></select>
+            <div class="seg" id="tr-scope">
+                <button data-s="1" class="${t.scopeWhole ? 'active' : ''}">整账号</button>
+                <button data-s="0" class="${!t.scopeWhole ? 'active' : ''}">勾选会话</button>
+            </div>
+            <span class="spacer"></span>
+            <button id="tr-export" class="primary">导出 .wbsession</button>
+        </div>
+        <div id="tr-sess-list" class="muted">加载中…</div>
+        ${t.problem ? `<div class="chip orange" style="margin-top:8px">${esc(t.problem)}</div>` : ''}
+        ${t.note ? `<div class="chip green" style="margin-top:8px">${esc(t.note)}</div>` : ''}
+    </div>
+    <div class="card" id="tr-import-card">
+        <div class="row" style="margin-bottom:10px">
+            <h3 style="margin:0">导入 .wbsession → 本机</h3><span class="spacer"></span>
+            <button id="tr-pick">选择 .wbsession…</button>
+        </div>
+        <div id="tr-import-body" class="muted">流程：预检 → 项目路径映射（自动猜 + 手动改）→ 冲突逐条裁决 → 执行。user_id 会改写为本机当前账号；执行前请先退出 WorkBuddy。</div>
+    </div>`;
+    await loadTransferAccounts();
+    bindTransferEvents(body);
+    await loadTransferSessions();
+    if (t.preview) drawImportPreview();
+}
+
+async function loadTransferAccounts() {
+    const t = state.transfer;
+    const sel = $('tr-account');
+    sel.innerHTML = '';
+    if (!state.accounts.length) {
+        try { state.accounts = (await GetAccounts()) || []; } catch (e) { state.accounts = []; }
+    }
+    state.accounts.forEach((a) => {
+        const opt = document.createElement('option');
+        opt.value = a.id;
+        opt.textContent = a.isCurrent ? `${a.nickname}（当前）` : a.nickname;
+        if (a.id === t.accountFilter) opt.selected = true;
+        sel.appendChild(opt);
+    });
+    if (!t.accountFilter) {
+        const cur = state.accounts.find((a) => a.isCurrent);
+        t.accountFilter = cur ? cur.id : (state.accounts[0]?.id || '');
+        sel.value = t.accountFilter;
+    }
+}
+
+async function loadTransferSessions() {
+    const t = state.transfer;
+    const box = $('tr-sess-list');
+    if (!t.accountFilter) { box.innerHTML = '<div class="placeholder">本机没有 WorkBuddy 账号数据。</div>'; return; }
+    t.sessionsLoading = true;
+    box.textContent = '加载会话列表…';
+    try {
+        const rows = (await GetSessions(t.accountFilter, '', false)) || [];
+        t.sessions = rows.map((s) => ({
+            id: s.id, title: s.title, updatedAt: s.updatedAt || s.UpdatedAt || '',
+            selected: true,
+        }));
+    } catch (e) {
+        box.innerHTML = `<div class="placeholder">读取失败：${esc(e)}</div>`;
+        t.sessionsLoading = false;
+        return;
+    }
+    t.sessionsLoading = false;
+    // 已有预检时保持导入侧不动；重画导出勾选列表
+    box.innerHTML = t.sessions.length === 0
+        ? '<div class="placeholder">该账号没有会话。</div>'
+        : `<table class="list"><thead><tr><th style="width:34px"><input type="checkbox" id="tr-sel-all" ${t.sessions.every((s) => s.selected) ? 'checked' : ''}/></th>
+            <th>标题</th><th class="num" style="width:150px">更新时间</th></tr></thead><tbody>` +
+        t.sessions.map((s, i) => `<tr>
+            <td><input type="checkbox" data-i="${i}" class="tr-sel" ${s.selected ? 'checked' : ''}/></td>
+            <td style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(s.title)}">${esc(s.title)}</td>
+            <td class="num muted">${esc(s.updatedAt)}</td></tr>`).join('') + '</tbody></table>';
+    box.querySelectorAll('.tr-sel').forEach((cb) => {
+        cb.onchange = () => { t.sessions[+cb.dataset.i].selected = cb.checked; };
+    });
+    const all = $('tr-sel-all');
+    if (all) all.onchange = () => { t.sessions.forEach((s) => { s.selected = all.checked; }); box.querySelectorAll('.tr-sel').forEach((cb) => { cb.checked = all.checked; }); };
+}
+
+function bindTransferEvents(body) {
+    const t = state.transfer;
+    $('tr-account').onchange = () => { t.accountFilter = $('tr-account').value; loadTransferSessions(); };
+    $('tr-scope').querySelectorAll('button').forEach((b) => {
+        b.onclick = () => {
+            t.scopeWhole = b.dataset.s === '1';
+            $('tr-scope').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+        };
+    });
+    $('tr-export').onclick = async () => {
+        const ids = t.scopeWhole ? t.sessions.map((s) => s.id) : t.sessions.filter((s) => s.selected).map((s) => s.id);
+        if (!ids.length) { t.problem = '没有选中任何会话。'; renderTransfer(body); return; }
+        t.exportBusy = true; t.problem = ''; t.note = '';
+        $('tr-exp-status').textContent = '正在导出…';
+        try {
+            const name = (await TransferDefaultExportName()) || 'export.wbsession';
+            const path = await TransferPickExportFile(name);
+            if (!path) { t.exportBusy = false; $('tr-exp-status').textContent = ''; return; }
+            const res = await TransferExport(ids, path);
+            t.note = `已导出 ${res.count} 条会话 → ${res.path}`;
+        } catch (e) {
+            t.problem = '导出失败：' + e;
+        }
+        t.exportBusy = false;
+        $('tr-exp-status').textContent = '';
+        renderTransfer(body);
+    };
+    $('tr-pick').onclick = async () => {
+        try {
+            const path = await TransferPickArchive();
+            if (!path) return;
+            t.problem = ''; t.note = ''; t.result = null;
+            const p = await TransferPreview(path);
+            t.preview = p;
+            t.mapping = { ...(p.suggestedMapping || {}) };
+            const ch = {};
+            p.items.forEach((it) => { ch[it.id] = it.suggestUseIncoming; });
+            t.choices = ch;
+            t.note = `已解析包：${p.items.length} 条会话（新增 ${p.newCount} · 冲突 ${p.conflictCount}）`;
+            renderTransfer(body);
+        } catch (e) {
+            t.preview = null;
+            t.problem = '解析失败：' + e;
+            renderTransfer(body);
+        }
+    };
+}
+
+function drawImportPreview() {
+    const t = state.transfer;
+    const p = t.preview;
+    const box = $('tr-import-body');
+    if (!p) { box.innerHTML = ''; return; }
+    const unmapped = p.sourceCwds.filter((c) => !t.mapping[c]).length;
+
+    const mappingRows = p.sourceCwds.map((cwd) => {
+        const mapped = mappedCwd(cwd, t.mapping);
+        const slug = slugName(mapped);
+        const hit = !!t.mapping[cwd];
+        return `<tr>
+            <td class="mono" style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(cwd)}">${esc(cwd)}</td>
+            <td><input class="text" data-cwd="${esc(cwd)}" value="${esc(t.mapping[cwd] || '')}" placeholder="未映射（按原样落点）" style="width:100%"/></td>
+            <td class="mono muted" style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(slug)}">${esc(slug)} ${hit ? '<span class="chip green">已映射</span>' : '<span class="chip orange">未映射</span>'}</td>
+        </tr>`;
+    }).join('');
+
+    const itemRows = p.items.map((it) => {
+        const isNew = it.kind === 'new';
+        const use = t.choices[it.id];
+        return `<tr>
+            <td>${isNew ? '<span class="chip green">新增</span>' : '<span class="chip orange">冲突</span>'}</td>
+            <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(it.title)}">${esc(it.title)}</td>
+            <td class="num muted" style="white-space:nowrap">${esc(it.incomingUpdatedAt || '—')}</td>
+            <td class="num muted" style="white-space:nowrap">${isNew ? '—' : esc(`${it.localUpdatedAt || '—'} · ${it.localTitle || ''}`)}</td>
+            <td>${isNew
+                ? `<select class="text" data-ch="${esc(it.id)}"><option value="1" ${use ? 'selected' : ''}>导入</option><option value="0" ${!use ? 'selected' : ''}>跳过</option></select>`
+                : `<select class="text" data-ch="${esc(it.id)}"><option value="1" ${use ? 'selected' : ''}>用包内版本覆盖本机</option><option value="0" ${!use ? 'selected' : ''}>保留本机</option></select>`}</td>
+        </tr>`;
+    }).join('');
+
+    box.innerHTML = `
+        <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
+            <span class="chip">共 ${p.items.length} 条</span>
+            <span class="chip green">新增 ${p.newCount}</span>
+            <span class="chip orange">冲突 ${p.conflictCount}</span>
+            <span class="chip">源项目 ${p.sourceCwds.length} · 自动猜中 ${p.autoGuessed}</span>
+            ${unmapped ? `<span class="chip orange">未映射项目 ${unmapped}</span>` : ''}
+            <span class="muted">包来源：${esc(p.platform || '未知平台')} · 导出于 ${esc(p.exportedAt || '—')}</span>
+        </div>
+        <h3 style="margin:12px 0 6px">项目路径映射（源 cwd → 本机位置；命中后对话正文才会落到正确的目录）</h3>
+        <table class="list"><thead><tr><th>源 cwd</th><th style="width:280px">映射到（slug 或 cwd）</th><th>落点 slug</th></tr></thead><tbody>${mappingRows}</tbody></table>
+        <h3 style="margin:12px 0 6px">会话裁决（冲突默认按 updated_at 谁新用谁）</h3>
+        <table class="list"><thead><tr><th style="width:70px">类型</th><th>标题</th><th style="width:140px">包内更新时间</th><th>本机（时间 · 标题）</th><th style="width:190px">裁决</th></tr></thead><tbody>${itemRows}</tbody></table>
+        <div class="row" style="margin-top:12px">
+            <button id="tr-cancel" ${t.importBusy ? 'disabled' : ''}>放弃本次导入</button>
+            <button id="tr-run" class="primary" ${t.importBusy ? 'disabled' : ''}>执行导入</button>
+            <span class="spacer"></span>
+            <span class="muted">执行前请退出 WorkBuddy · 导入前会自动备份数据库到 migrate_backups</span>
+        </div>
+        ${t.problem ? `<div class="chip orange" style="margin-top:8px">${esc(t.problem)}</div>` : ''}`;
+
+    box.querySelectorAll('input[data-cwd]').forEach((inp) => {
+        inp.onchange = () => { t.mapping[inp.dataset.cwd] = inp.value.trim(); drawImportPreview(); };
+    });
+    box.querySelectorAll('select[data-ch]').forEach((sel) => {
+        sel.onchange = () => { t.choices[sel.dataset.ch] = sel.value === '1'; };
+    });
+    $('tr-cancel').onclick = async () => {
+        try { await TransferCancelPreview(); } catch (e) { /* 忽略 */ }
+        t.preview = null; t.mapping = {}; t.choices = {}; t.result = null; t.note = ''; t.problem = '';
+        renderTransfer($('page-body'));
+    };
+    $('tr-run').onclick = async () => {
+        const t2 = state.transfer;
+        try {
+            if (await IsWorkBuddyRunning()) {
+                t2.problem = '检测到 WorkBuddy 正在运行 —— 请先退出 WorkBuddy 再执行导入（避免数据库写入冲突）。';
+                drawImportPreview();
+                return;
+            }
+        } catch (e) { /* 检测失败不拦截，后端执行时还会再查一次 */ }
+        const useCount = Object.values(t2.choices).filter(Boolean).length;
+        if (!confirm(`即将导入 ${t2.preview.items.length} 条会话（其中 ${useCount} 条用包内版本写入）。\n执行前已自动备份数据库；冲突会话按你的裁决覆盖/保留。继续？`)) return;
+        t2.importBusy = true; t2.problem = '';
+        drawImportPreview();
+        try {
+            const res = await TransferExecute({ ...t2.mapping }, { ...t2.choices });
+            t2.result = res;
+            t2.preview = null; t2.mapping = {}; t2.choices = {};
+            t2.note = `导入完成：新增 ${res.insertedRows} · 覆盖 ${res.replacedRows} · 保留本机 ${res.keptLocalRows} · 正文写入 ${res.messagesCopied}`;
+        } catch (e) {
+            t2.problem = '执行失败：' + e;
+        }
+        t2.importBusy = false;
+        renderTransfer($('page-body'));
+        if (t2.result) drawTransferResult();
+    };
+}
+
+function drawTransferResult() {
+    const r = state.transfer.result;
+    const card = $('tr-import-body');
+    if (!r || !card) return;
+    card.innerHTML = `
+        <h3 style="margin:0 0 8px">导入完成</h3>
+        <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">
+            <span class="chip green">新增会话 ${r.insertedRows}</span>
+            <span class="chip">覆盖会话 ${r.replacedRows}</span>
+            <span class="chip">保留本机 ${r.keptLocalRows}</span>
+            <span class="chip">正文写入 ${r.messagesCopied}</span>
+            <span class="chip">正文保留本机 ${r.messagesKeptLocal}</span>
+            <span class="chip">旧正文备份 ${r.messagesBackedUp}</span>
+            ${r.unmappedCount ? `<span class="chip orange">未映射 ${r.unmappedCount}</span>` : ''}
+            ${r.skippedByUser ? `<span class="chip orange">用户跳过 ${r.skippedByUser}</span>` : ''}
+        </div>
+        ${r.unmappedCount ? `<p class="muted">⚠️ 有 ${r.unmappedCount} 条会话未命中映射，正文按原 cwd 落点 —— 如需归位，补好映射重新导一次即可。</p>` : ''}
+        <p class="muted">数据库备份：${esc(r.backupPath || '—')}</p>
+        ${r.warnings?.length ? `<h3 style="margin:8px 0 4px">提示（${r.warnings.length}）</h3><ul class="muted" style="margin:0;padding-left:18px">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
 }
 
 // ---------- 工具 ----------

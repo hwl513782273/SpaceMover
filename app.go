@@ -7,7 +7,10 @@ import (
 
 // App struct
 type App struct {
-	ctx context.Context
+	ctx             context.Context
+	transferStaging string                        // 会话转移预检 staging 目录（执行/放弃后清理）
+	transferIndex   *ArchiveIndex                 // 预检出的 manifest
+	transferRows    map[string]map[string]RowValue // 预检出的会话行
 }
 
 // NewApp creates a new App application struct

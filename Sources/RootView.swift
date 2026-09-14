@@ -177,7 +177,7 @@ struct RootView: View {
             Spacer()
 
             HStack {
-                Text("v\(AppInfo.version)").font(.system(size: 10)).foregroundColor(.secondary)
+                Text("v\(AppInfo.versionWithBuild)").font(.system(size: 10)).foregroundColor(.secondary)
                 Spacer()
                 Button {
                     sessionModel.reload()

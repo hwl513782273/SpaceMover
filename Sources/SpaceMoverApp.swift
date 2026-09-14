@@ -10,6 +10,14 @@ struct AppInfo {
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     }
+    /// build 号（CFBundleVersion）——版本号不变时用它区分「同版本号的重打包产物」
+    static var build: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    }
+    /// 「1.3.0 (14)」形式；build 读不到时退化为纯版本号，界面不出现空括号
+    static var versionWithBuild: String {
+        build.isEmpty ? version : "\(version) (\(build))"
+    }
 }
 
 @main
@@ -162,7 +170,7 @@ struct ContentView: View {
                 Text("工作空间迁移器 · mv + 反向软链 · 安全闸扫描").foregroundColor(.secondary)
             }
             Spacer()
-            Text("v\(AppInfo.version)").foregroundColor(.secondary).font(.callout)
+            Text("v\(AppInfo.versionWithBuild)").foregroundColor(.secondary).font(.callout)
                 .padding(.top, 6)
         }
     }
@@ -602,7 +610,7 @@ struct AboutView: View {
                     HStack {
                         Text("SpaceMover").font(.title2).bold()
                         Spacer()
-                        Text("v\(AppInfo.version)").foregroundColor(.secondary).font(.callout)
+                        Text("v\(AppInfo.versionWithBuild)").foregroundColor(.secondary).font(.callout)
                     }
                     Text("工作空间迁移器").foregroundColor(.secondary)
                     Text("探查空间 → 选源 → 安全闸 → 确认 → mv+反向软链 → 验证")

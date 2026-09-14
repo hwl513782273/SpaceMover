@@ -29,14 +29,14 @@ const identityBackupDirName = "auth_backups"
 const identityBackupKeep = 10
 
 type SwitchIdentityInfo struct {
-	UserID       string `json:"userID"`
-	Nickname     string `json:"nickname"`
-	SourceLabel  string `json:"sourceLabel"` // 「历史快照」/「SpaceMover 备份」
-	FilePath     string `json:"filePath"`
-	ModifiedAt   string `json:"modifiedAt"`
-	TokenExpiry  string `json:"tokenExpiry"` // "2006年1月2日"，空 = 未知
-	ModifiedMS   int64  `json:"modifiedMS"`
-	HasToken     bool   `json:"hasToken"`
+	UserID      string `json:"userID"`
+	Nickname    string `json:"nickname"`
+	SourceLabel string `json:"sourceLabel"` // 「历史快照」/「SpaceMover 备份」
+	FilePath    string `json:"filePath"`
+	ModifiedAt  string `json:"modifiedAt"`
+	TokenExpiry string `json:"tokenExpiry"` // "2006年1月2日"，空 = 未知
+	ModifiedMS  int64  `json:"modifiedMS"`
+	HasToken    bool   `json:"hasToken"`
 }
 
 type SwitchResult struct {
@@ -149,7 +149,7 @@ func listSwitchIdentities() []SwitchIdentityInfo {
 		}
 	}
 	// 2) SpaceMover 自己的身份备份
-	backupDir := filepath.Join(workBuddyRoot(), "SpaceMover", identityBackupDirName)
+	backupDir := filepath.Join(spaceMoverDataDir(), identityBackupDirName)
 	if items, err := os.ReadDir(backupDir); err == nil {
 		for _, it := range items {
 			if !it.IsDir() && strings.HasSuffix(it.Name(), ".info") {
@@ -230,7 +230,7 @@ func switchIdentityFile(targetPath, targetUID string) (string, error) {
 		return "", fmt.Errorf("目标账号的身份文件里没有登录凭据，已中止切换。")
 	}
 	// 2) 备份当前身份
-	backupDir := filepath.Join(workBuddyRoot(), "SpaceMover", identityBackupDirName)
+	backupDir := filepath.Join(spaceMoverDataDir(), identityBackupDirName)
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return "", fmt.Errorf("无法创建身份备份目录：%w", err)
 	}
@@ -302,7 +302,7 @@ func restoreIdentityFile(backupPath string) error {
 }
 
 func pruneIdentityBackups() {
-	backupDir := filepath.Join(workBuddyRoot(), "SpaceMover", identityBackupDirName)
+	backupDir := filepath.Join(spaceMoverDataDir(), identityBackupDirName)
 	entries, err := os.ReadDir(backupDir)
 	if err != nil {
 		return

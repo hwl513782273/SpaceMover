@@ -36,14 +36,14 @@ import (
 // ============================================================
 
 type CreditResource struct {
-	ID           string     `json:"id"`
-	PackageCode  string     `json:"packageCode"`
-	PackageName  string     `json:"packageName"`
-	Total        float64    `json:"total"`
-	Remaining    float64    `json:"remaining"`
-	Used         float64    `json:"used"`
-	ExpireAtMS   int64      `json:"expireAtMS"` // 0 = 无
-	SummaryOnly  bool       `json:"summaryOnly"`
+	ID          string  `json:"id"`
+	PackageCode string  `json:"packageCode"`
+	PackageName string  `json:"packageName"`
+	Total       float64 `json:"total"`
+	Remaining   float64 `json:"remaining"`
+	Used        float64 `json:"used"`
+	ExpireAtMS  int64   `json:"expireAtMS"` // 0 = 无
+	SummaryOnly bool    `json:"summaryOnly"`
 }
 
 func (r CreditResource) expireAt() time.Time {
@@ -65,16 +65,16 @@ func (r CreditResource) isExpiringSoon() bool {
 const benefitExpiringSoonDays = 7
 
 type AccountCredit struct {
-	UserID               string           `json:"userID"`
-	Nickname             string           `json:"nickname"`
-	TotalCapacity        float64          `json:"totalCapacity"`
-	TotalRemaining       float64          `json:"totalRemaining"`
-	ExpiringSoonRemaining float64         `json:"expiringSoonRemaining"`
-	ExpiredRemaining     float64          `json:"expiredRemaining"`
-	SooonestExpireAtMS   int64            `json:"soonestExpireAtMS"`
-	Resources            []CreditResource `json:"resources"`
-	Error                string           `json:"error"`
-	UpdatedAtMS          int64            `json:"updatedAtMS"`
+	UserID                string           `json:"userID"`
+	Nickname              string           `json:"nickname"`
+	TotalCapacity         float64          `json:"totalCapacity"`
+	TotalRemaining        float64          `json:"totalRemaining"`
+	ExpiringSoonRemaining float64          `json:"expiringSoonRemaining"`
+	ExpiredRemaining      float64          `json:"expiredRemaining"`
+	SooonestExpireAtMS    int64            `json:"soonestExpireAtMS"`
+	Resources             []CreditResource `json:"resources"`
+	Error                 string           `json:"error"`
+	UpdatedAtMS           int64            `json:"updatedAtMS"`
 }
 
 func (c AccountCredit) isOK() bool { return c.Error == "" }
@@ -106,15 +106,15 @@ func (c AccountCredit) visibleResources() []CreditResource {
 }
 
 type CreditSummary struct {
-	TotalRemaining    float64 `json:"totalRemaining"`
-	AccountCount      int     `json:"accountCount"`
-	MissingCount      int     `json:"missingCount"`
-	FailedCount       int     `json:"failedCount"`
-	SoonestAccountID  string  `json:"soonestAccountID"`
-	SoonestAccountName string `json:"soonestAccountName"`
-	SoonestExpireAtMS int64   `json:"soonestExpireAtMS"`
-	SoonestRemaining  float64 `json:"soonestRemaining"`
-	SoonestPackName   string  `json:"soonestPackName"`
+	TotalRemaining     float64 `json:"totalRemaining"`
+	AccountCount       int     `json:"accountCount"`
+	MissingCount       int     `json:"missingCount"`
+	FailedCount        int     `json:"failedCount"`
+	SoonestAccountID   string  `json:"soonestAccountID"`
+	SoonestAccountName string  `json:"soonestAccountName"`
+	SoonestExpireAtMS  int64   `json:"soonestExpireAtMS"`
+	SoonestRemaining   float64 `json:"soonestRemaining"`
+	SoonestPackName    string  `json:"soonestPackName"`
 }
 
 type CheckinOutcome struct {
@@ -448,7 +448,7 @@ func benefitDir() string {
 	if benefitDirOverride != "" {
 		return benefitDirOverride
 	}
-	return filepath.Join(workBuddyRoot(), "SpaceMover")
+	return spaceMoverDataDir()
 }
 
 func dir0(s string) string { return s }
@@ -595,13 +595,13 @@ func travelCacheTodayKey() string { return time.Now().Format("2006-01-02") }
 // ---- 自动开关（auto_benefits.json） ----
 
 type BenefitAutoConfig struct {
-	AutoCheckin         bool   `json:"autoCheckin"`
-	AutoTravel          bool   `json:"autoTravel"`
-	AutoRefreshCredits  bool   `json:"autoRefreshCredits"`
-	RefreshIntervalMin  int    `json:"refreshIntervalMinutes"`
-	DailyHour           int    `json:"dailyHour"`
-	LastCheckinDay      string `json:"lastCheckinDay"`
-	LastTravelDay       string `json:"lastTravelDay"`
+	AutoCheckin        bool   `json:"autoCheckin"`
+	AutoTravel         bool   `json:"autoTravel"`
+	AutoRefreshCredits bool   `json:"autoRefreshCredits"`
+	RefreshIntervalMin int    `json:"refreshIntervalMinutes"`
+	DailyHour          int    `json:"dailyHour"`
+	LastCheckinDay     string `json:"lastCheckinDay"`
+	LastTravelDay      string `json:"lastTravelDay"`
 }
 
 func defaultBenefitAutoConfig() BenefitAutoConfig {
@@ -656,8 +656,8 @@ type benefitEnvelope struct {
 	raw map[string]interface{}
 }
 
-func (e benefitEnvelope) code() int64      { return jInt64(jFirst(e.raw, "code", "Code", "ret", "errcode")) }
-func (e benefitEnvelope) isSuccess() bool  { c := e.code(); return c == 0 || c == 200 }
+func (e benefitEnvelope) code() int64        { return jInt64(jFirst(e.raw, "code", "Code", "ret", "errcode")) }
+func (e benefitEnvelope) isSuccess() bool    { c := e.code(); return c == 0 || c == 200 }
 func (e benefitEnvelope) isWAFBlocked() bool { return e.code() == 10085 } // WAF 指纹拦截：硬失败，不触发刷新
 
 func (e benefitEnvelope) data() interface{} {
@@ -960,7 +960,7 @@ func creditRequests() []benefitRequest {
 	return []benefitRequest{
 		{path: "/billing/meter/get-user-resource-summary", body: map[string]interface{}{}, fingerprint: "credits"},
 		{path: "/billing/meter/get-user-resource-paid-packages",
-			body: map[string]interface{}{"PageNumber": 1, "PageSize": 200, "Status": []int{0, 3}, "NeedRenewInfo": true},
+			body:        map[string]interface{}{"PageNumber": 1, "PageSize": 200, "Status": []int{0, 3}, "NeedRenewInfo": true},
 			fingerprint: "credits"},
 		{path: "/billing/meter/get-user-resource-free-packages",
 			body: map[string]interface{}{"PageNumber": 1, "PageSize": 200, "Status": []int{0, 3},
@@ -1364,17 +1364,17 @@ func shouldLogTravel(r TravelCycleResult) bool {
 // ============================================================
 
 type BenefitState struct {
-	Config         BenefitAutoConfig          `json:"config"`
-	Credits        map[string]AccountCredit   `json:"credits"`
-	Summary        CreditSummary              `json:"summary"`
-	CheckinLogs    []CheckinOutcome           `json:"checkinLogs"`
-	TravelLogs     []TravelLogEntry           `json:"travelLogs"`
-	LastRefreshMS  int64                      `json:"lastRefreshMS"`
-	CredentialUIDs []string                   `json:"credentialUIDs"` // 本机有凭据、可查询的账号
-	AccountUIDs    []string                   `json:"accountUIDs"`    // 数据库里的全部账号（缺凭据的要显式说明）
-	AccountNames   map[string]string          `json:"accountNames"`
-	Busy           bool                       `json:"busy"`
-	BusyText       string                     `json:"busyText"`
+	Config         BenefitAutoConfig        `json:"config"`
+	Credits        map[string]AccountCredit `json:"credits"`
+	Summary        CreditSummary            `json:"summary"`
+	CheckinLogs    []CheckinOutcome         `json:"checkinLogs"`
+	TravelLogs     []TravelLogEntry         `json:"travelLogs"`
+	LastRefreshMS  int64                    `json:"lastRefreshMS"`
+	CredentialUIDs []string                 `json:"credentialUIDs"` // 本机有凭据、可查询的账号
+	AccountUIDs    []string                 `json:"accountUIDs"`    // 数据库里的全部账号（缺凭据的要显式说明）
+	AccountNames   map[string]string        `json:"accountNames"`
+	Busy           bool                     `json:"busy"`
+	BusyText       string                   `json:"busyText"`
 }
 
 type BenefitRunResult struct {
@@ -1509,8 +1509,8 @@ type atomicInt64 struct {
 	v  int64
 }
 
-func (v *atomicInt64) Store(n int64)          { v.mu.Lock(); v.v = n; v.mu.Unlock() }
-func (v *atomicInt64) Load() int64            { v.mu.Lock(); defer v.mu.Unlock(); return v.v }
+func (v *atomicInt64) Store(n int64) { v.mu.Lock(); v.v = n; v.mu.Unlock() }
+func (v *atomicInt64) Load() int64   { v.mu.Lock(); defer v.mu.Unlock(); return v.v }
 
 // SaveBenefitConfig 保存自动开关。开启自动签到/旅行时即跑一轮并标记今天已跑（对齐 Mac 端）。
 func (a *App) SaveBenefitConfig(cfg BenefitAutoConfig) (BenefitRunResult, error) {

@@ -26,6 +26,22 @@ func workBuddyRoot() string {
 	return filepath.Join(home, ".workbuddy")
 }
 
+// spaceMoverDataDir 返回 SpaceMover 自己的数据目录（缓存 / 福利日志 / 身份备份都落在这里），
+// 不碰 WorkBuddy 的数据。
+//
+// ⚠️ 平台隔离：workBuddyRoot() 只认 $HOME，不区分平台，所以 Windows 版被拿到 macOS/Linux 上
+// 原生化运行（go run / go test / wails dev）时会落到 Mac 原生版同一个 ~/.workbuddy/SpaceMover/，
+// 造成两端数据文件互相覆盖。因此：
+//   - Windows 上保持 "SpaceMover" 不变 —— 与既有数据完全兼容，零迁移；
+//   - 非 Windows 上追加 "-<GOOS>" 后缀（如 SpaceMover-darwin）—— 开发机自动隔离。
+func spaceMoverDataDir() string {
+	name := "SpaceMover"
+	if runtime.GOOS != "windows" {
+		name += "-" + runtime.GOOS
+	}
+	return filepath.Join(workBuddyRoot(), name)
+}
+
 func databasePath() string { return filepath.Join(workBuddyRoot(), "workbuddy.db") }
 
 func projectsPath() string { return filepath.Join(workBuddyRoot(), "projects") }

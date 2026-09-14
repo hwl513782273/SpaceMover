@@ -3,7 +3,8 @@ package main
 // usage.go — 用量扫描（转录 jsonl）：口径与 Mac 版一致
 // token = message.usage（snake_case），缺了退 providerData.usage（camelCase），二选一不叠加
 // credit = providerData.rawUsage.credit；model = providerData.model → requestModelName → message.model
-// 缓存 = ~/.workbuddy/SpaceMover/token_usage.json，按 (size,mtime) 增量复用
+// 缓存 = <SpaceMover 数据目录>/token_usage.json（目录见 paths.go 的 spaceMoverDataDir），
+//        按 (size, mtime) 增量复用
 
 import (
 	"bufio"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -27,60 +29,70 @@ type UsageDay struct {
 }
 
 type UsageModelRow struct {
-	Name      string  `json:"name"`
-	Requests  int64   `json:"requests"`
-	Tokens    float64 `json:"tokens"`
-	Credit    float64 `json:"credit"`
-	Fraction  float64 `json:"fraction"`
+	Name     string  `json:"name"`
+	Requests int64   `json:"requests"`
+	Tokens   float64 `json:"tokens"`
+	Credit   float64 `json:"credit"`
+	Fraction float64 `json:"fraction"`
 }
 
 type UsageModelDay struct {
-	Model    string           `json:"model"`
-	Days     map[string][]float64 `json:"days"` // dayKey -> [requests, tokens, credit]
+	Model string               `json:"model"`
+	Days  map[string][]float64 `json:"days"` // dayKey -> [requests, tokens, credit]
 }
 
 type UsageResult struct {
-	GeneratedAt  string          `json:"generatedAt"`
-	Platform     string          `json:"platform"`
-	FileCount    int             `json:"fileCount"`
-	HitCount     int64           `json:"hitCount"`
-	ReusedFiles  int             `json:"reusedFiles"`
-	Days         []UsageDay      `json:"days"`
-	Models       []UsageModelRow `json:"models"`
-	ModelDays    []UsageModelDay `json:"modelDays"`
-	TotalTokens  float64         `json:"totalTokens"`
-	TotalCredit  float64         `json:"totalCredit"`
-	TotalRequests int64          `json:"totalRequests"`
-	CacheHitRate float64         `json:"cacheHitRate"`
+	GeneratedAt   string          `json:"generatedAt"`
+	Platform      string          `json:"platform"`
+	FileCount     int             `json:"fileCount"`
+	HitCount      int64           `json:"hitCount"`
+	ReusedFiles   int             `json:"reusedFiles"`
+	Days          []UsageDay      `json:"days"`
+	Models        []UsageModelRow `json:"models"`
+	ModelDays     []UsageModelDay `json:"modelDays"`
+	TotalTokens   float64         `json:"totalTokens"`
+	TotalCredit   float64         `json:"totalCredit"`
+	TotalRequests int64           `json:"totalRequests"`
+	CacheHitRate  float64         `json:"cacheHitRate"`
 }
 
 // ---- 缓存结构 ----
 
 type fileCacheEntry struct {
-	Size      int64                      `json:"size"`
-	Mtime     int64                      `json:"mtime"`
-	Days      map[string][]float64       `json:"days"`      // day -> [requests, input, output, cacheRead, total, credit]
+	Size      int64                           `json:"size"`
+	Mtime     int64                           `json:"mtime"`
+	Days      map[string][]float64            `json:"days"`      // day -> [requests, input, output, cacheRead, total, credit]
 	ModelDays map[string]map[string][]float64 `json:"modelDays"` // model -> day -> [requests, tokens, credit]
 }
 
 type usageCache struct {
-	Version int                       `json:"version"`
-	Files   map[string]*fileCacheEntry `json:"files"`
+	Version  int                        `json:"version"`
+	Platform string                     `json:"platform"` // 写入方的 runtime.GOOS，防跨平台误读
+	Files    map[string]*fileCacheEntry `json:"files"`
 }
 
 const usageCacheVersion = 4
 
-func cachePath() string { return filepath.Join(workBuddyRoot(), "SpaceMover", "token_usage.json") }
+// usageCachePathOverride 仅供单测注入，避免测试写真实数据目录（生产代码不改）。
+var usageCachePathOverride string
+
+func cachePath() string {
+	if usageCachePathOverride != "" {
+		return usageCachePathOverride
+	}
+	return filepath.Join(spaceMoverDataDir(), "token_usage.json")
+}
 
 func loadCache() *usageCache {
-	c := &usageCache{Version: usageCacheVersion, Files: map[string]*fileCacheEntry{}}
+	c := &usageCache{Version: usageCacheVersion, Platform: runtime.GOOS, Files: map[string]*fileCacheEntry{}}
 	data, err := os.ReadFile(cachePath())
 	if err != nil {
 		return c
 	}
 	var raw usageCache
-	if json.Unmarshal(data, &raw) != nil || raw.Version != usageCacheVersion {
-		return c // 版本闸门：不匹配全部重扫
+	// 双闸门：版本不匹配（格式变了）或 platform 不匹配（被别的平台的实现写过）→ 整包作废，全部重扫
+	if json.Unmarshal(data, &raw) != nil || raw.Version != usageCacheVersion || raw.Platform != runtime.GOOS {
+		return c
 	}
 	return &raw
 }
@@ -88,6 +100,7 @@ func loadCache() *usageCache {
 func saveCache(c *usageCache) {
 	os.MkdirAll(filepath.Dir(cachePath()), 0o755)
 	c.Version = usageCacheVersion
+	c.Platform = runtime.GOOS
 	data, err := json.Marshal(c)
 	if err != nil {
 		return
@@ -286,7 +299,7 @@ func scanFile(path string) (*fileCacheEntry, error) {
 
 // ScanUsage 全量增量扫描（force=true 忽略缓存）
 func (a *App) ScanUsage(force bool) (UsageResult, error) {
-	res := UsageResult{Platform: "windows", GeneratedAt: time.Now().Format("2006/1/2 15:04:05")}
+	res := UsageResult{Platform: runtime.GOOS, GeneratedAt: time.Now().Format("2006/1/2 15:04:05")}
 	projects := projectsPath()
 	if _, err := os.Stat(projects); err != nil {
 		return res, fmt.Errorf("找不到转录目录：%s", projects)
@@ -294,7 +307,7 @@ func (a *App) ScanUsage(force bool) (UsageResult, error) {
 
 	cache := loadCache()
 	if force {
-		cache = &usageCache{Version: usageCacheVersion, Files: map[string]*fileCacheEntry{}}
+		cache = &usageCache{Version: usageCacheVersion, Platform: runtime.GOOS, Files: map[string]*fileCacheEntry{}}
 	}
 
 	var files []string
@@ -310,7 +323,7 @@ func (a *App) ScanUsage(force bool) (UsageResult, error) {
 	res.FileCount = len(files)
 
 	// 汇总容器
-	dayAgg := map[string][]float64{}            // day -> [requests, input, output, cacheRead, total, credit]
+	dayAgg := map[string][]float64{}              // day -> [requests, input, output, cacheRead, total, credit]
 	modelAgg := map[string]map[string][]float64{} // model -> day -> [requests, tokens, credit]
 
 	for _, path := range files {
@@ -326,6 +339,10 @@ func (a *App) ScanUsage(force bool) (UsageResult, error) {
 			if err != nil {
 				continue
 			}
+			// ⚠️ 必须回填指纹：scanFile 只产出聚合，不写 Size/Mtime。
+			// 漏了这一步缓存里恒为 0，下次比对永远不命中 → 每次启动都全量重扫。
+			entry.Size = info.Size()
+			entry.Mtime = info.ModTime().UnixNano()
 			cache.Files[path] = entry
 		}
 		for day, d := range entry.Days {

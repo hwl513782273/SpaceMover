@@ -22,6 +22,7 @@ func NewApp() *App {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.startBenefitsScheduler() // 福利调度：每天定点签到/旅行 + 积分定时刷新
 }
 
 // Greet returns a greeting for the given name

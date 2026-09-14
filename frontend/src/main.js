@@ -3,7 +3,9 @@ import './app.css';
 import { DetectEnvironment, GetAccounts, GetSessions, ScanUsage,
     TransferDefaultExportName, TransferPickExportFile, TransferExport,
     TransferPickArchive, TransferPreview, TransferCancelPreview, TransferExecute,
-    IsWorkBuddyRunning, ListSwitchIdentities, SwitchAccount } from '../wailsjs/go/main/App';
+    IsWorkBuddyRunning, ListSwitchIdentities, SwitchAccount,
+    GetBenefitState, SaveBenefitConfig, RefreshCredits, CheckInAll, RunTravelAll } from '../wailsjs/go/main/App';
+import { EventsOn } from '../wailsjs/runtime/runtime';
 
 // ---------- 状态 ----------
 const state = {
@@ -18,6 +20,11 @@ const state = {
     usageMetric: 'token', // token | credit
     usageRange: '近30天',
     modelFilter: '',
+    benefits: {
+        data: null,          // GetBenefitState 结果
+        loading: false,      // 任一福利动作进行中（后端 busy）
+        note: '', problem: '',
+    },
     transfer: {
         accountFilter: '',
         scopeWhole: false,  // 默认勾选会话（2026-09-14 用户拍板：两端一致）
@@ -199,12 +206,13 @@ async function renderAccounts(body) {
             </div>
         </div>`;
     }).join('');
-    body.innerHTML = cards + `<div id="acc-switch-panel"></div>`;
+    body.innerHTML = cards + `<div id="acc-switch-panel"></div><div id="benefits-panel"></div>`;
 
     body.querySelectorAll('.acc-switch').forEach((btn) => {
         btn.onclick = () => openSwitchPanel(btn.dataset.uid, btn.dataset.name);
     });
     if (state.switchTarget) drawSwitchPanel();
+    drawBenefitsSection();
 }
 
 async function openSwitchPanel(uid, name) {
@@ -828,6 +836,180 @@ function drawTransferResult() {
         ${r.warnings?.length ? `<h3 style="margin:8px 0 4px">提示（${r.warnings.length}）</h3><ul class="muted" style="margin:0;padding-left:18px">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}`;
 }
 
+// ---------- 福利区（积分 / 签到 / 旅行，与 Mac 端账号页同规格） ----------
+async function refreshBenefitState() {
+    try { state.benefits.data = (await GetBenefitState()) || null; } catch (e) { state.benefits.data = null; }
+}
+
+function benefitFmtAmount(n) {
+    if (n >= 1e4) return (n / 1e4).toFixed(2) + '万';
+    if (n >= 100) return n.toFixed(1);
+    return n.toFixed(2);
+}
+
+function benefitCheckinChip(r) {
+    if (r === 'success') return '<span class="chip green">签到成功</span>';
+    if (r === 'already') return '<span class="chip">已签到</span>';
+    if (r === 'skipped') return '<span class="chip">未签到</span>';
+    return '<span class="chip orange">签到失败</span>';
+}
+
+function benefitTravelTitle(e) {
+    if (e.action === 'depart') return '旅行已派发';
+    if (e.action === 'claim') return '旅行已领奖';
+    if (e.action === 'wait') return '旅行中';
+    if (e.skip === 'daily-limit') return '旅行已派';
+    if (e.skip === 'no-buddy') return '无猫猫可派';
+    return '旅行待重试';
+}
+
+let benefitsDrawInFlight = false;
+async function drawBenefitsSection() {
+    const panel = $('benefits-panel');
+    if (!panel) return;
+    if (benefitsDrawInFlight) { setTimeout(drawBenefitsSection, 300); return; }
+    benefitsDrawInFlight = true;
+    try {
+    panel.innerHTML = '<div class="card muted">加载福利数据…</div>';
+    await refreshBenefitState();
+    const d = state.benefits.data;
+    if (!d) { panel.innerHTML = '<div class="card"><div class="placeholder">福利数据读取失败</div></div>'; return; }
+    const busy = d.busy || state.benefits.loading;
+    const fmtTime = (ms) => ms > 0 ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '';
+
+    // 汇总带
+    const s = d.summary;
+    let soonest = '—';
+    if (s.soonestExpireAtMS > 0) {
+        const day = new Date(s.soonestExpireAtMS).toLocaleDateString('zh-CN');
+        soonest = `${esc(s.soonestAccountName || '未知账号')} · ${day}` +
+            (s.soonestRemaining > 0 ? ` · 剩 ${benefitFmtAmount(s.soonestRemaining)}` : '') +
+            (s.soonestPackName ? `（${esc(s.soonestPackName)}）` : '');
+    }
+    const lastRefresh = d.lastRefreshMS > 0 ? `更新于 ${fmtTime(d.lastRefreshMS)}` : '积分尚未查询';
+
+    // 账号积分摘要
+    const credSet = new Set(d.credentialUIDs || []);
+    const acctRows = (d.accountUIDs || []).map((uid) => {
+        const c = d.credits[uid];
+        const name = d.accountNames?.[uid] || uid.slice(0, 12);
+        if (!credSet.has(uid)) {
+            return `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--border)">
+                <div>${esc(name)}</div><span class="spacer"></span>
+                <span class="muted">本机没有该账号的登录凭据，无法查询</span></div>`;
+        }
+        if (!c) {
+            return `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--border)">
+                <div>${esc(name)}</div><span class="spacer"></span>
+                <span class="muted">积分尚未查询 —— 点「刷新积分」即可获取</span></div>`;
+        }
+        if (c.error) {
+            return `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--border)">
+                <div>${esc(name)}</div><span class="spacer"></span>
+                <span class="chip orange">积分查询失败：${esc(c.error)}</span></div>`;
+        }
+        const packs = (c.resources || []).filter((r) => r.remaining > 0)
+            .sort((a, b) => a.expireAtMS - b.expireAtMS);
+        const soon = packs[0];
+        const soonTxt = soon ? ` · 最早到期 ${new Date(soon.expireAtMS).toLocaleDateString('zh-CN')}` : '';
+        return `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--border)">
+            <div>${esc(name)}</div><span class="spacer"></span>
+            <span>剩 <b>${benefitFmtAmount(c.totalRemaining)}</b> / ${benefitFmtAmount(c.totalCapacity)}
+             · ${packs.length} 个积分包${soonTxt}</span></div>`;
+    }).join('');
+
+    // 签到 / 旅行日志（最近各 6 条）
+    const logRows = (logs, kind) => (logs || []).slice(0, 6).map((e) => {
+        const color = kind === 'checkin'
+            ? (e.result === 'error' ? 'orange' : 'green')
+            : ((e.action === 'skip' && e.skip !== 'daily-limit' && e.skip !== 'no-buddy') ? 'orange' : 'green');
+        const title = kind === 'checkin' ? { success: '签到成功', already: '已签到', skipped: '未签到', error: '签到失败' }[e.result] || e.result
+            : benefitTravelTitle(e);
+        const extra = kind === 'checkin' ? (e.message ? ` · ${esc(e.message)}` : '')
+            : `${e.rewardCredit > 0 ? ` · +${benefitFmtAmount(e.rewardCredit)} 积分` : ''}${e.message ? ` · ${esc(e.message)}` : ''}`;
+        return `<div class="row" style="padding:4px 0">
+            <span class="chip ${color}">${esc(title)}</span>
+            <span class="muted">${esc(e.accountName || '')}${extra}</span>
+            <span class="spacer"></span><span class="muted num">${fmtTime(e.atMS)}</span></div>`;
+    }).join('') || `<div class="muted" style="padding:4px 0">${kind === 'checkin' ? '暂无签到记录 · 真正提交签到后才会写入' : '暂无旅行记录 · 真正派出 / 领奖后才会写入'}</div>`;
+
+    panel.innerHTML = `<div class="card">
+        <div class="row">
+            <h3>福利 · 积分 / 签到 / 旅行</h3>
+            <span class="spacer"></span><span class="muted">${lastRefresh}</span>
+        </div>
+        <div class="row" style="flex-wrap:wrap;gap:14px;margin:8px 0">
+            <div><div class="muted" style="font-size:11px">本机账号总积分</div>
+                <div style="font-size:20px;font-weight:600">${benefitFmtAmount(s.totalRemaining)}</div></div>
+            <div><div class="muted" style="font-size:11px">最先到期的积分</div>
+                <div style="font-size:13px;font-weight:500;padding-top:4px">${soonest}</div></div>
+            <span class="spacer"></span>
+            <div class="muted" style="font-size:11px;text-align:right">统计 ${s.accountCount} 账号
+                ${s.missingCount ? ` · 缺凭据 ${s.missingCount}` : ''}${s.failedCount ? ` · 失败 ${s.failedCount}` : ''}</div>
+        </div>
+        <div class="row" style="flex-wrap:wrap;gap:8px;margin:8px 0">
+            <button id="bf-credits" ${busy ? 'disabled' : ''}>刷新积分</button>
+            <button id="bf-checkin" ${busy ? 'disabled' : ''}>一键全部签到</button>
+            <button id="bf-travel" ${busy ? 'disabled' : ''}>立即旅行</button>
+            <span class="spacer"></span>
+            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="bf-auto-credits" ${d.config.autoRefreshCredits ? 'checked' : ''}/> 自动刷新积分</label>
+            <span class="muted">每 ${d.config.refreshIntervalMin} 分钟</span>
+            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="bf-auto-checkin" ${d.config.autoCheckin ? 'checked' : ''}/> 自动签到</label>
+            <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="bf-auto-travel" ${d.config.autoTravel ? 'checked' : ''}/> 自动旅行</label>
+            <span class="muted">每天</span>
+            <select id="bf-hour" style="width:64px">${Array.from({length: 24}, (_, h) =>
+                `<option value="${h}" ${h === d.config.dailyHour ? 'selected' : ''}>${h} 点</option>`).join('')}</select>
+            <span class="muted">执行</span>
+        </div>
+        <div class="muted" style="font-size:11px">自动签到 / 旅行每天在设定时间执行一次；错过时间（没开机）会在启动后补跑。切换开关立即生效并保存。</div>
+        ${busy ? `<div class="row" style="margin-top:8px"><span class="chip">${esc(d.busyText || '处理中…')}</span></div>` : ''}
+        ${state.benefits.note ? `<div class="chip green" style="margin-top:8px;display:inline-block">${esc(state.benefits.note)}</div>` : ''}
+        ${state.benefits.problem ? `<div class="chip orange" style="margin-top:8px;display:inline-block">${esc(state.benefits.problem)}</div>` : ''}
+        <div style="margin-top:12px">${acctRows}</div>
+        <div class="row" style="margin-top:14px;gap:24px;align-items:flex-start">
+            <div style="flex:1"><b style="font-size:12px">签到日志</b><div id="bf-checkin-logs">${logRows(d.checkinLogs, 'checkin')}</div></div>
+            <div style="flex:1"><b style="font-size:12px">旅行日志</b><div id="bf-travel-logs">${logRows(d.travelLogs, 'travel')}</div></div>
+        </div>
+    </div>`;
+
+    const runAction = async (fn, busyLabel) => {
+        if (state.benefits.loading) return;
+        state.benefits.loading = true;
+        state.benefits.note = ''; state.benefits.problem = '';
+        panel.querySelectorAll('button').forEach((b) => b.disabled = true);
+        try {
+            const r = await fn();
+            state.benefits.note = r?.note || ''; state.benefits.problem = r?.problem || '';
+        } catch (e) { state.benefits.problem = String(e); }
+        state.benefits.loading = false;
+        await drawBenefitsSection();
+    };
+    $('bf-credits').onclick = () => runAction(RefreshCredits);
+    $('bf-checkin').onclick = () => runAction(CheckInAll);
+    $('bf-travel').onclick = () => runAction(RunTravelAll);
+
+    const saveCfg = async () => {
+        const cfg = {
+            autoCheckin: $('bf-auto-checkin').checked,
+            autoTravel: $('bf-auto-travel').checked,
+            autoRefreshCredits: $('bf-auto-credits').checked,
+            refreshIntervalMin: d.config.refreshIntervalMin,
+            dailyHour: parseInt($('bf-hour').value, 10),
+            lastCheckinDay: d.config.lastCheckinDay, lastTravelDay: d.config.lastTravelDay,
+        };
+        try {
+            const r = await SaveBenefitConfig(cfg);
+            state.benefits.note = r?.note || '已保存。';
+            state.benefits.problem = '';
+        } catch (e) { state.benefits.problem = String(e); }
+        await drawBenefitsSection();
+    };
+    ['bf-auto-checkin', 'bf-auto-travel', 'bf-auto-credits'].forEach((id) => { $(id).onchange = saveCfg; });
+    $('bf-hour').onchange = saveCfg;
+    } catch (e) { panel.innerHTML = `<div class="card"><div class="placeholder">福利区渲染失败：${esc(e)}</div></div>`; }
+    finally { benefitsDrawInFlight = false; }
+}
+
 // ---------- 工具 ----------
 function debounce(fn, ms) {
     let t;
@@ -844,6 +1026,14 @@ async function boot() {
     }
     renderNav();
     switchTab('sessions');
+    // 福利后端推送（进度 / 完成）→ 账号页福利区实时刷新
+    EventsOn('benefits:changed', async () => {
+        if (state.tab !== 'accounts' || !$('benefits-panel')) return;
+        await refreshBenefitState();
+        const d = state.benefits.data;
+        if (d && !d.busy && state.benefits.loading) state.benefits.loading = false;
+        drawBenefitsSection();
+    });
 }
 
 $('btn-reload').onclick = () => {

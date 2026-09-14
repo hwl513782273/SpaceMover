@@ -22,6 +22,249 @@ export namespace main {
 	        this.isCurrent = source["isCurrent"];
 	    }
 	}
+	export class CreditResource {
+	    id: string;
+	    packageCode: string;
+	    packageName: string;
+	    total: number;
+	    remaining: number;
+	    used: number;
+	    expireAtMS: number;
+	    summaryOnly: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreditResource(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.packageCode = source["packageCode"];
+	        this.packageName = source["packageName"];
+	        this.total = source["total"];
+	        this.remaining = source["remaining"];
+	        this.used = source["used"];
+	        this.expireAtMS = source["expireAtMS"];
+	        this.summaryOnly = source["summaryOnly"];
+	    }
+	}
+	export class AccountCredit {
+	    userID: string;
+	    nickname: string;
+	    totalCapacity: number;
+	    totalRemaining: number;
+	    expiringSoonRemaining: number;
+	    expiredRemaining: number;
+	    soonestExpireAtMS: number;
+	    resources: CreditResource[];
+	    error: string;
+	    updatedAtMS: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AccountCredit(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.userID = source["userID"];
+	        this.nickname = source["nickname"];
+	        this.totalCapacity = source["totalCapacity"];
+	        this.totalRemaining = source["totalRemaining"];
+	        this.expiringSoonRemaining = source["expiringSoonRemaining"];
+	        this.expiredRemaining = source["expiredRemaining"];
+	        this.soonestExpireAtMS = source["soonestExpireAtMS"];
+	        this.resources = this.convertValues(source["resources"], CreditResource);
+	        this.error = source["error"];
+	        this.updatedAtMS = source["updatedAtMS"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BenefitAutoConfig {
+	    autoCheckin: boolean;
+	    autoTravel: boolean;
+	    autoRefreshCredits: boolean;
+	    refreshIntervalMinutes: number;
+	    dailyHour: number;
+	    lastCheckinDay: string;
+	    lastTravelDay: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BenefitAutoConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoCheckin = source["autoCheckin"];
+	        this.autoTravel = source["autoTravel"];
+	        this.autoRefreshCredits = source["autoRefreshCredits"];
+	        this.refreshIntervalMinutes = source["refreshIntervalMinutes"];
+	        this.dailyHour = source["dailyHour"];
+	        this.lastCheckinDay = source["lastCheckinDay"];
+	        this.lastTravelDay = source["lastTravelDay"];
+	    }
+	}
+	export class BenefitRunResult {
+	    note: string;
+	    problem: string;
+	    details: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BenefitRunResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.note = source["note"];
+	        this.problem = source["problem"];
+	        this.details = source["details"];
+	    }
+	}
+	export class TravelLogEntry {
+	    accountID: string;
+	    accountName: string;
+	    action: string;
+	    state: string;
+	    rewardCredit: number;
+	    claimed: boolean;
+	    skip: string;
+	    message: string;
+	    atMS: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TravelLogEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.accountID = source["accountID"];
+	        this.accountName = source["accountName"];
+	        this.action = source["action"];
+	        this.state = source["state"];
+	        this.rewardCredit = source["rewardCredit"];
+	        this.claimed = source["claimed"];
+	        this.skip = source["skip"];
+	        this.message = source["message"];
+	        this.atMS = source["atMS"];
+	    }
+	}
+	export class CheckinOutcome {
+	    accountID: string;
+	    accountName: string;
+	    result: string;
+	    message: string;
+	    atMS: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CheckinOutcome(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.accountID = source["accountID"];
+	        this.accountName = source["accountName"];
+	        this.result = source["result"];
+	        this.message = source["message"];
+	        this.atMS = source["atMS"];
+	    }
+	}
+	export class CreditSummary {
+	    totalRemaining: number;
+	    accountCount: number;
+	    missingCount: number;
+	    failedCount: number;
+	    soonestAccountID: string;
+	    soonestAccountName: string;
+	    soonestExpireAtMS: number;
+	    soonestRemaining: number;
+	    soonestPackName: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreditSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.totalRemaining = source["totalRemaining"];
+	        this.accountCount = source["accountCount"];
+	        this.missingCount = source["missingCount"];
+	        this.failedCount = source["failedCount"];
+	        this.soonestAccountID = source["soonestAccountID"];
+	        this.soonestAccountName = source["soonestAccountName"];
+	        this.soonestExpireAtMS = source["soonestExpireAtMS"];
+	        this.soonestRemaining = source["soonestRemaining"];
+	        this.soonestPackName = source["soonestPackName"];
+	    }
+	}
+	export class BenefitState {
+	    config: BenefitAutoConfig;
+	    credits: Record<string, AccountCredit>;
+	    summary: CreditSummary;
+	    checkinLogs: CheckinOutcome[];
+	    travelLogs: TravelLogEntry[];
+	    lastRefreshMS: number;
+	    credentialUIDs: string[];
+	    accountUIDs: string[];
+	    accountNames: Record<string, string>;
+	    busy: boolean;
+	    busyText: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BenefitState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.config = this.convertValues(source["config"], BenefitAutoConfig);
+	        this.credits = this.convertValues(source["credits"], AccountCredit, true);
+	        this.summary = this.convertValues(source["summary"], CreditSummary);
+	        this.checkinLogs = this.convertValues(source["checkinLogs"], CheckinOutcome);
+	        this.travelLogs = this.convertValues(source["travelLogs"], TravelLogEntry);
+	        this.lastRefreshMS = source["lastRefreshMS"];
+	        this.credentialUIDs = source["credentialUIDs"];
+	        this.accountUIDs = source["accountUIDs"];
+	        this.accountNames = source["accountNames"];
+	        this.busy = source["busy"];
+	        this.busyText = source["busyText"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	
 	export class Environment {
 	    platform: string;
 	    workBuddyRoot: string;
@@ -246,6 +489,7 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	export class UsageDay {
 	    key: string;
 	    requests: number;

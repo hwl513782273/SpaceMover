@@ -204,6 +204,7 @@ struct CreditSummary: Sendable {
     var soonestAccountName: String?
     var soonestExpireAt: Date?
     var soonestRemaining: Double = 0
+    var soonestPackName: String?
 }
 
 // MARK: - 签到

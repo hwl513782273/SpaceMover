@@ -27,9 +27,8 @@ final class BenefitsViewModel: ObservableObject {
     private var timers: [Timer] = []
     private var noteTask: Task<Void, Never>?
 
-    private static let checkinInterval: TimeInterval = 30 * 60
-    private static let travelDepartInterval: TimeInterval = 30 * 60
-    private static let travelClaimInterval: TimeInterval = 15 * 60
+    /// 每日任务调度器的巡检间隔（轻量，只做时间判断）
+    private static let dailyCheckInterval: TimeInterval = 300
 
     init() {
         reloadFromDisk()
@@ -91,10 +90,11 @@ final class BenefitsViewModel: ObservableObject {
 
     // MARK: 积分
 
-    func refreshCredits() async {
+    func refreshCredits(silent: Bool = false) async {
         guard !busy else { return }
         busy = true
-        defer { busy = false }
+        if !silent { busyText = "正在查询积分…" }
+        defer { busy = false; busyText = nil }
 
         let targets = book.all
         guard !targets.isEmpty else {
@@ -107,7 +107,7 @@ final class BenefitsViewModel: ObservableObject {
         var failures: [String] = []
         for (index, credentials) in targets.enumerated() {
             let name = accounts.first { $0.id == credentials.userID }?.nickname ?? credentials.nickname
-            busyText = "正在查询积分 \(index + 1)/\(targets.count) · \(name)"
+            if !silent { busyText = "正在查询积分 \(index + 1)/\(targets.count) · \(name)" }
             let credit = await CreditService.fetch(credentials)
             results[credentials.userID] = credit
             if let error = credit.error { failures.append("\(name)：\(error)") }
@@ -127,7 +127,7 @@ final class BenefitsViewModel: ObservableObject {
         busyText = nil
 
         if failures.isEmpty {
-            flashNote("积分已更新（\(results.count) 个账号）。")
+            if !silent { flashNote("积分已更新（\(results.count) 个账号）。") }
         } else {
             problem = "有 \(failures.count) 个账号查询失败：\(failures.prefix(2).joined(separator: "；"))"
         }
@@ -259,10 +259,14 @@ final class BenefitsViewModel: ObservableObject {
 
     func setAutoCheckin(_ on: Bool) {
         autoConfig.autoCheckin = on
+        if on {
+            // 开启即跑一轮，并把今天标记为已跑，避免调度器同日重复
+            autoConfig.lastCheckinDay = BenefitStore.AutoConfig.todayKey()
+        }
         autoConfig.save()
         restartTimers()
         if on {
-            flashNote("已开启自动签到（每 30 分钟检查一次）。")
+            flashNote("已开启自动签到（每天 \(autoConfig.dailyHour) 点，错过时间会在开机后补跑）。")
             Task { await checkInAll(silent: true) }
         } else {
             flashNote("已关闭自动签到。")
@@ -271,32 +275,73 @@ final class BenefitsViewModel: ObservableObject {
 
     func setAutoTravel(_ on: Bool) {
         autoConfig.autoTravel = on
+        if on {
+            autoConfig.lastTravelDay = BenefitStore.AutoConfig.todayKey()
+        }
         autoConfig.save()
         restartTimers()
         if on {
-            flashNote("已开启自动旅行（派发每 30 分钟、领奖每 15 分钟）。")
+            flashNote("已开启自动旅行（每天 \(autoConfig.dailyHour) 点，错过时间会在开机后补跑）。")
             Task { await runTravelAll(silent: true) }
         } else {
             flashNote("已关闭自动旅行。")
         }
     }
 
+    func setAutoRefreshCredits(_ on: Bool) {
+        autoConfig.autoRefreshCredits = on
+        autoConfig.save()
+        restartTimers()
+        flashNote(on ? "已开启积分自动刷新（每 \(autoConfig.refreshIntervalMinutes) 分钟）。" : "已关闭积分自动刷新。")
+    }
+
+    func setDailyHour(_ hour: Int) {
+        autoConfig.dailyHour = max(0, min(23, hour))
+        autoConfig.save()
+        flashNote("签到 / 旅行已改为每天 \(autoConfig.dailyHour) 点自动执行。")
+    }
+
+    func setRefreshInterval(minutes: Int) {
+        autoConfig.refreshIntervalMinutes = max(1, min(1440, minutes))
+        autoConfig.save()
+        restartTimers()
+        flashNote("积分自动刷新已改为每 \(autoConfig.refreshIntervalMinutes) 分钟。")
+    }
+
     private func restartTimers() {
         timers.forEach { $0.invalidate() }
         timers.removeAll()
-        guard autoConfig.autoCheckin || autoConfig.autoTravel else { return }
-        if autoConfig.autoCheckin {
-            timers.append(Timer.scheduledTimer(withTimeInterval: Self.checkinInterval, repeats: true) { [weak self] _ in
-                Task { await self?.checkInAll(silent: true) }
+        // 积分自动刷新：默认开，每 N 分钟一轮（静默，不打扰）
+        if autoConfig.autoRefreshCredits {
+            let interval = TimeInterval(max(1, autoConfig.refreshIntervalMinutes)) * 60
+            timers.append(Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                Task { await self?.refreshCredits(silent: true) }
             })
         }
-        if autoConfig.autoTravel {
-            timers.append(Timer.scheduledTimer(withTimeInterval: Self.travelDepartInterval, repeats: true) { [weak self] _ in
-                Task { await self?.runTravelAll(silent: true) }
+        // 签到 / 旅行：每天「dailyHour」点执行一次；巡检器每 5 分钟看一眼，
+        // 错过设定时间（没开机）则在启动后补跑；当天已跑过不再重复
+        if autoConfig.autoCheckin || autoConfig.autoTravel {
+            timers.append(Timer.scheduledTimer(withTimeInterval: Self.dailyCheckInterval, repeats: true) { [weak self] _ in
+                self?.runDailySchedule()
             })
-            timers.append(Timer.scheduledTimer(withTimeInterval: Self.travelClaimInterval, repeats: true) { [weak self] _ in
-                Task { await self?.runTravelAll(silent: true) }
-            })
+            runDailySchedule() // 启动立即补跑一次
+        }
+    }
+
+    /// 检查今天的签到 / 旅行是否该跑（到了设定小时且今天没跑过）
+    private func runDailySchedule() {
+        let today = BenefitStore.AutoConfig.todayKey()
+        if autoConfig.autoCheckin,
+           autoConfig.dueForDaily(hour: autoConfig.dailyHour, lastDay: autoConfig.lastCheckinDay) {
+            autoConfig.lastCheckinDay = today
+            autoConfig.save()
+            Task { await checkInAll(silent: true) }
+        }
+        if autoConfig.autoTravel,
+           autoConfig.dueForDaily(hour: autoConfig.dailyHour, lastDay: autoConfig.lastTravelDay) {
+            autoConfig.lastTravelDay = today
+            autoConfig.save()
+            Task { await runTravelAll(silent: true) }
         }
     }
 

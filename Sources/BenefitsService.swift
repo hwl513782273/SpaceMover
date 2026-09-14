@@ -225,9 +225,12 @@ enum CreditSummaryBuilder {
                 summary.soonestExpireAt = urgent
                 summary.soonestAccountID = uid
                 summary.soonestAccountName = credit.nickname.isEmpty ? nickname(uid) : credit.nickname
-                summary.soonestRemaining = credit.resources
+                // 最先到期的那（几）个积分包：按到期时间取同一批，剩余求和，并记下包名
+                let packs = credit.resources
                     .filter { $0.remaining > 0 && ($0.expireAt ?? .distantFuture) >= urgent }
-                    .reduce(0) { $0 + $1.remaining }
+                    .sorted { ($0.expireAt ?? .distantFuture) < ($1.expireAt ?? .distantFuture) }
+                summary.soonestRemaining = packs.reduce(0) { $0 + $1.remaining }
+                summary.soonestPackName = packs.first?.packageName
             }
         }
         return summary

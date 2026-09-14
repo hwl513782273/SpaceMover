@@ -149,8 +149,12 @@ struct AccountsView: View {
                             .background(Color.orange.opacity(0.15))
                             .foregroundColor(.orange)
                             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        Text("剩 \(Self.amount(benefits.summary.soonestRemaining))")
-                            .font(.system(size: 11)).foregroundColor(.secondary)
+                        if let pack = benefits.summary.soonestPackName {
+                            Text(pack).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(1)
+                        }
+                        Text("剩 \(Self.amount(benefits.summary.soonestRemaining)) 分")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.primary)
                     }
                 } else {
                     Text("—").font(.system(size: 12)).foregroundColor(.secondary)
@@ -209,6 +213,14 @@ struct AccountsView: View {
 
                 Divider().frame(height: 16)
 
+                Toggle("自动刷新积分", isOn: Binding(
+                    get: { benefits.autoConfig.autoRefreshCredits },
+                    set: { benefits.setAutoRefreshCredits($0) }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11))
+                .help("每 \(benefits.autoConfig.refreshIntervalMinutes) 分钟自动查询一次全部账号积分")
+
                 Toggle("自动签到", isOn: Binding(
                     get: { benefits.autoConfig.autoCheckin },
                     set: { benefits.setAutoCheckin($0) }
@@ -222,6 +234,21 @@ struct AccountsView: View {
                 ))
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
+
+                HStack(spacing: 4) {
+                    Text("每天").font(.system(size: 11)).foregroundColor(.secondary)
+                    Picker("", selection: Binding(
+                        get: { benefits.autoConfig.dailyHour },
+                        set: { benefits.setDailyHour($0) }
+                    )) {
+                        ForEach(0..<24, id: \.self) { h in
+                            Text(String(format: "%02d:00", h)).tag(h)
+                        }
+                    }
+                    .pickerStyle(.menu).labelsHidden().frame(width: 84)
+                    Text("自动执行").font(.system(size: 11)).foregroundColor(.secondary)
+                }
+                .help("签到 / 旅行每天在这个时间自动执行一次；错过时间（没开机）会在启动后补跑")
             }
         }
         .padding(.horizontal, 28)

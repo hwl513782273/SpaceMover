@@ -64,17 +64,55 @@ enum BenefitStore {
     struct AutoConfig {
         var autoCheckin = false
         var autoTravel = false
+        /// 积分自动刷新（2026-09-14 用户拍板：默认开、每 10 分钟）
+        var autoRefreshCredits = true
+        var refreshIntervalMinutes = 10
+        /// 签到/旅行每天几点自动执行（0–23，默认 9 点；错过时间开机后补跑）
+        var dailyHour = 9
+        /// 最近一次自动签到/旅行的日期（YYYY-MM-DD，防同日重复跑）
+        var lastCheckinDay: String?
+        var lastTravelDay: String?
 
         static func load() -> AutoConfig {
             let dict = readDictionary(autoConfigURL)
             var config = AutoConfig()
             config.autoCheckin = JSONPath.bool(dict["autoCheckin"]) ?? false
             config.autoTravel = JSONPath.bool(dict["autoTravel"]) ?? false
+            if dict["autoRefreshCredits"] != nil {
+                config.autoRefreshCredits = JSONPath.bool(dict["autoRefreshCredits"]) ?? true
+            }
+            if let v = JSONPath.int(dict["refreshIntervalMinutes"]), v >= 1, v <= 1440 {
+                config.refreshIntervalMinutes = Int(v)
+            }
+            if let v = JSONPath.int(dict["dailyHour"]), v >= 0, v <= 23 {
+                config.dailyHour = Int(v)
+            }
+            config.lastCheckinDay = dict["lastCheckinDay"] as? String
+            config.lastTravelDay = dict["lastTravelDay"] as? String
             return config
         }
 
         func save() {
-            write(["autoCheckin": autoCheckin, "autoTravel": autoTravel], to: autoConfigURL)
+            write([
+                "autoCheckin": autoCheckin,
+                "autoTravel": autoTravel,
+                "autoRefreshCredits": autoRefreshCredits,
+                "refreshIntervalMinutes": refreshIntervalMinutes,
+                "dailyHour": dailyHour,
+                "lastCheckinDay": lastCheckinDay as Any?,
+                "lastTravelDay": lastTravelDay as Any?,
+            ], to: autoConfigURL)
+        }
+
+        static func todayKey(_ date: Date = Date()) -> String {
+            let comps = Calendar.current.dateComponents([.year, .month, .day], from: date)
+            return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+        }
+
+        /// 今天是否该跑每日任务（已到设定小时且今天没跑过）
+        func dueForDaily(hour: Int, lastDay: String?, now: Date = Date()) -> Bool {
+            guard lastDay != AutoConfig.todayKey(now) else { return false }
+            return Calendar.current.component(.hour, from: now) >= hour
         }
     }
 

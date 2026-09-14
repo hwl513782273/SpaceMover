@@ -20,7 +20,8 @@ final class TransferViewModel: ObservableObject {
     // 导出侧
     @Published var accounts: [AccountInfo] = []
     @Published var selectedAccountID = ""
-    @Published var scopeIsWholeAccount = true
+    /// 默认勾选会话模式（2026-09-14 用户拍板：两端一致）
+    @Published var scopeIsWholeAccount = false
     @Published var sessions: [SelectableSession] = []
     @Published var exportBusy = false
 
@@ -291,22 +292,24 @@ struct TransferView: View {
                     .disabled(model.exportBusy || model.exportSessionIDs.isEmpty)
             }
             if !model.scopeIsWholeAccount {
-                VStack(spacing: 0) {
-                    ForEach(model.sessions) { session in
-                        Toggle(isOn: binding(for: session)) {
-                            HStack {
-                                Text(session.title).font(.system(size: 11)).lineLimit(1)
-                                Spacer()
-                                Text(UsageFormat.shortDateTime(session.updatedAt))
-                                    .font(.system(size: 10)).foregroundColor(.secondary)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(model.sessions) { session in
+                            Toggle(isOn: binding(for: session)) {
+                                HStack {
+                                    Text(session.title).font(.system(size: 11)).lineLimit(1)
+                                    Spacer()
+                                    Text(UsageFormat.shortDateTime(session.updatedAt))
+                                        .font(.system(size: 10)).foregroundColor(.secondary)
+                                }
                             }
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 11))
+                            .padding(.vertical, 3)
                         }
-                        .toggleStyle(.checkbox)
-                        .font(.system(size: 11))
-                        .padding(.vertical, 3)
                     }
                 }
-                .frame(maxHeight: 220)
+                .frame(height: 220)
             }
             Text("将导出 \(model.exportSessionIDs.count) 条会话（不含回收站里的对话）。")
                 .font(.system(size: 10)).foregroundColor(.secondary)
@@ -378,13 +381,15 @@ struct TransferView: View {
 
             Text("会话清单（冲突默认建议 = 谁新用谁，可逐条改）")
                 .font(.system(size: 11, weight: .medium))
-            VStack(spacing: 0) {
-                ForEach(preview.items) { item in
-                    itemRow(item)
-                    if item.id != preview.items.last?.id { Divider().opacity(0.35) }
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(preview.items) { item in
+                        itemRow(item)
+                        if item.id != preview.items.last?.id { Divider().opacity(0.35) }
+                    }
                 }
             }
-            .frame(maxHeight: 260)
+            .frame(height: 260)
 
             HStack {
                 Spacer()

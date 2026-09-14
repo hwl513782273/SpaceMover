@@ -515,10 +515,25 @@ enum UsageScanStore {
     /// 只写 SpaceMover 自己的目录，不碰 WorkBuddy 的数据
     static var url: URL { BenefitStore.directory.appendingPathComponent("token_usage.json") }
 
+    /// 缓存格式版本。loadSnapshot / loadFileCache / save 三处必须一致 —— 收口成常量，免得升版本时漏改一处
+    private static let schemaVersion = 4
+    /// 写入方平台标记（Mac 版固定 darwin，与 Go 版的 runtime.GOOS 取名一致）
+    private static let platformTag = "darwin"
+
+    /// 平台闸门：缓存是 SpaceMover 的私有格式，两端（Mac / Windows）schema 不兼容。
+    /// 若文件被别的平台的实现写过（platform 存在但不等于本机），整包作废、强制全量重扫 ——
+    /// 宁可慢一次，也不要静默复用一份口径不同的数据。
+    /// 字段缺失视为升级前本机写入的缓存，放行，以保住增量复用。
+    private static func platformMatches(_ dict: [String: Any]) -> Bool {
+        guard let platform = dict["platform"] as? String else { return true }
+        return platform == platformTag
+    }
+
     static func loadSnapshot() -> UsageSnapshot? {
         let dict = BenefitStore.readDictionary(url)
         // 版本不匹配（如 v3 的模型行没有缓存读/输出）→ 视为无缓存，强制全量重扫
-        guard Int(JSONPath.int(dict["version"]) ?? 0) == 4 else { return nil }
+        guard Int(JSONPath.int(dict["version"]) ?? 0) == schemaVersion else { return nil }
+        guard platformMatches(dict) else { return nil }
         guard let generated = JSONPath.int(dict["generatedAt"]), generated > 0 else { return nil }
         return UsageSnapshot(
             generatedAt: Date(timeIntervalSince1970: Double(generated) / 1_000),
@@ -575,7 +590,9 @@ enum UsageScanStore {
     static func loadFileCache() -> [String: UsageScan.FileCacheEntry] {
         let dict = BenefitStore.readDictionary(url)
         // ⚠️ 版本闸门：格式版本不一致时必须整包作废，否则旧条目会按新格式缺槽复用
-        guard Int(JSONPath.int(dict["version"]) ?? 0) == 4 else { return [:] }
+        guard Int(JSONPath.int(dict["version"]) ?? 0) == schemaVersion else { return [:] }
+        // ⚠️ 平台闸门：被别的平台的实现写过的缓存，schema 不兼容，整包作废
+        guard platformMatches(dict) else { return [:] }
         guard let raw = dict["files"] as? [String: Any] else { return [:] }
         var out: [String: UsageScan.FileCacheEntry] = [:]
         out.reserveCapacity(raw.count)
@@ -623,7 +640,8 @@ enum UsageScanStore {
             ]
         }
         BenefitStore.write([
-            "version": 4,
+            "version": schemaVersion,
+            "platform": platformTag,
             "generatedAt": Int64(snapshot.generatedAt.timeIntervalSince1970 * 1_000),
             "fileCount": snapshot.fileCount,
             "hitCount": snapshot.hitCount,

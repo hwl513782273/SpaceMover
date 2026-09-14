@@ -100,6 +100,13 @@ func (a *App) GetAccounts() ([]Account, error) {
 	defer rows.Close()
 
 	uid, curName, _, _ := readAuth()
+	// 昵称来源：当前账号用 auth 昵称；其他账号用身份快照/备份里的昵称；都没有才脱敏兜底
+	identNick := map[string]string{}
+	for _, it := range listSwitchIdentities() {
+		if it.Nickname != "" {
+			identNick[it.UserID] = it.Nickname
+		}
+	}
 	var out []Account
 	for rows.Next() {
 		var id string
@@ -108,10 +115,11 @@ func (a *App) GetAccounts() ([]Account, error) {
 		if err := rows.Scan(&id, &count, &last); err != nil {
 			continue
 		}
-		// 昵称：当前账号优先用 auth 里的真实昵称；其余用脱敏 ID 兜底（绝不显示完整 UID）
 		nickname := MaskID(id)
 		if id == uid && curName != "" {
 			nickname = curName
+		} else if n, ok := identNick[id]; ok {
+			nickname = n
 		}
 		out = append(out, Account{
 			ID:           id,

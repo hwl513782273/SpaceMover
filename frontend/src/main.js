@@ -20,7 +20,7 @@ const state = {
     modelFilter: '',
     transfer: {
         accountFilter: '',
-        scopeWhole: true,
+        scopeWhole: false,  // 默认勾选会话（2026-09-14 用户拍板：两端一致）
         sessions: [],       // {id,title,updatedAt,selected}
         sessionsLoading: false,
         exportBusy: false,

@@ -59,6 +59,29 @@ enum BenefitStore {
         }
     }
 
+    // MARK: 跨平台键名归一（2026-09-14）
+
+    // 背景：Windows 版早期把日志字段写成了 accountID / atMS / rewardCredit，而 Mac 侧读的是
+    // accountId / ts / reward，键名对不上 —— checkin_logs.json 里 25 条记录在 Mac 上一条都读不出来。
+    // 约定：双端契约一律以 Mac 命名为准；读侧宽容（旧键名也认），写回前折叠成新键名（幂等、无损）。
+
+    /// 读取：按候选顺序取第一个存在的键（新键名在前）
+    static func field(_ row: [String: Any], _ keys: [String]) -> Any? {
+        for key in keys where row[key] != nil { return row[key] }
+        return nil
+    }
+
+    /// 写回前把旧键名折叠成新键名。新键名已存在时不覆盖（新数据优先），旧键名一律移除。
+    static func normalizeLogRow(_ row: [String: Any]) -> [String: Any] {
+        var out = row
+        let renames = [("accountID", "accountId"), ("atMS", "ts"), ("rewardCredit", "reward")]
+        for (legacy, current) in renames {
+            guard let value = out.removeValue(forKey: legacy) else { continue }
+            if out[current] == nil { out[current] = value }
+        }
+        return out
+    }
+
     // MARK: 自动开关
 
     struct AutoConfig {
@@ -124,10 +147,10 @@ enum BenefitStore {
     static func checkinLogs() -> [CheckinOutcome] {
         readArray(checkinLogURL).compactMap { row in
             guard
-                let accountID = row["accountId"] as? String,
+                let accountID = JSONPath.string(field(row, ["accountId", "accountID"])),
                 let raw = row["result"] as? String,
                 let result = CheckinOutcome.Result(rawValue: raw),
-                let ts = JSONPath.int(row["ts"])
+                let ts = JSONPath.int(field(row, ["ts", "atMS"]))
             else { return nil }
             return CheckinOutcome(
                 accountID: accountID,
@@ -178,10 +201,10 @@ enum BenefitStore {
     static func travelLogs() -> [TravelLogEntry] {
         readArray(travelLogURL).compactMap { row in
             guard
-                let accountID = row["accountId"] as? String,
+                let accountID = JSONPath.string(field(row, ["accountId", "accountID"])),
                 let rawAction = row["action"] as? String,
                 let action = TravelCycleResult.Action(rawValue: rawAction),
-                let ts = JSONPath.int(row["ts"])
+                let ts = JSONPath.int(field(row, ["ts", "atMS"]))
             else { return nil }
             var entry = TravelLogEntry(
                 accountID: accountID,
@@ -190,7 +213,7 @@ enum BenefitStore {
                 state: TravelStatus.State(raw: row["state"] as? String),
                 at: Date(timeIntervalSince1970: Double(ts) / 1_000)
             )
-            entry.rewardCredit = JSONPath.double(row["reward"])
+            entry.rewardCredit = JSONPath.double(field(row, ["reward", "rewardCredit"]))
             entry.claimed = JSONPath.bool(row["claimed"]) ?? false
             entry.skip = row["skip"] as? String
             entry.message = row["message"] as? String

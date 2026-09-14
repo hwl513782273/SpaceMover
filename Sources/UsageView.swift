@@ -228,9 +228,11 @@ struct UsageView: View {
                 let cw = plotW / CGFloat(n)
 
                 ZStack(alignment: .topLeading) {
-                    VStack(spacing: 0) {
-                        ZStack {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ZStack(alignment: .bottomLeading) {
                             // 柱子从 axisW 起排（给左轴刻度让位），与虚线/标签共用同一坐标系
+                            // ⚠️ 内层 ZStack 必须显式 .bottomLeading：默认 .center 会把窄 46pt 的柱子 HStack
+                            //    居中右推 23pt，导致折线顶点比柱心偏左 23pt（2026-09-14 修）
                             HStack(alignment: .bottom, spacing: 0) {
                                 ForEach(series.indices, id: \.self) { i in
                                     let c = series[i]
@@ -262,10 +264,10 @@ struct UsageView: View {
                             .padding(.leading, axisW)
                             Canvas { context, size in
                                 guard series.count > 1 else { return }
-                                let innerW = size.width - axisW * 2
+                                // x 直接复用柱子的 cw，与柱心严格同坐标系（不再用 Canvas 实测宽度反推）
                                 var path = Path()
                                 for (i, c) in series.enumerated() {
-                                    let x = axisW + innerW * (CGFloat(i) + 0.5) / CGFloat(series.count)
+                                    let x = axisW + cw * (CGFloat(i) + 0.5)
                                     let y = size.height * (1 - CGFloat(c.requests) / CGFloat(maxCalls))
                                     if i == 0 {
                                         path.move(to: CGPoint(x: x, y: y))
@@ -384,9 +386,10 @@ struct UsageView: View {
                 let cw = plotW / CGFloat(n)
 
                 ZStack(alignment: .topLeading) {
-                    VStack(spacing: 0) {
-                        ZStack {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ZStack(alignment: .bottomLeading) {
                             // 柱子从 axisW 起排（给左轴刻度让位），与虚线/标签共用同一坐标系
+                            // ⚠️ 同 Token 页：内层 ZStack 必须显式 .bottomLeading，否则柱子被居中右推 23pt
                             HStack(alignment: .bottom, spacing: 0) {
                                 ForEach(series.indices, id: \.self) { i in
                                     let day = series[i]
@@ -414,10 +417,10 @@ struct UsageView: View {
                             .padding(.leading, axisW)
                             Canvas { context, size in
                                 guard series.count > 1 else { return }
-                                let innerW = size.width - axisW * 2
+                                // x 直接复用柱子的 cw，与柱心严格同坐标系（不再用 Canvas 实测宽度反推）
                                 var path = Path()
                                 for (i, day) in series.enumerated() {
-                                    let x = axisW + innerW * (CGFloat(i) + 0.5) / CGFloat(series.count)
+                                    let x = axisW + cw * (CGFloat(i) + 0.5)
                                     let y = size.height * (1 - CGFloat(day.requests) / CGFloat(maxCalls))
                                     if i == 0 {
                                         path.move(to: CGPoint(x: x, y: y))

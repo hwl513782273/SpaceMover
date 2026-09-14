@@ -230,6 +230,7 @@ struct UsageView: View {
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 0) {
                         ZStack {
+                            // 柱子从 axisW 起排（给左轴刻度让位），与虚线/标签共用同一坐标系
                             HStack(alignment: .bottom, spacing: 0) {
                                 ForEach(series.indices, id: \.self) { i in
                                     let c = series[i]
@@ -258,11 +259,13 @@ struct UsageView: View {
                                     }
                                 }
                             }
+                            .padding(.leading, axisW)
                             Canvas { context, size in
                                 guard series.count > 1 else { return }
+                                let innerW = size.width - axisW * 2
                                 var path = Path()
                                 for (i, c) in series.enumerated() {
-                                    let x = size.width * (CGFloat(i) + 0.5) / CGFloat(series.count)
+                                    let x = axisW + innerW * (CGFloat(i) + 0.5) / CGFloat(series.count)
                                     let y = size.height * (1 - CGFloat(c.requests) / CGFloat(maxCalls))
                                     if i == 0 {
                                         path.move(to: CGPoint(x: x, y: y))
@@ -289,6 +292,7 @@ struct UsageView: View {
                                     .frame(width: cw)
                             }
                         }
+                        .padding(.leading, axisW)
                         .frame(height: labelH)
                     }
 
@@ -382,6 +386,7 @@ struct UsageView: View {
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 0) {
                         ZStack {
+                            // 柱子从 axisW 起排（给左轴刻度让位），与虚线/标签共用同一坐标系
                             HStack(alignment: .bottom, spacing: 0) {
                                 ForEach(series.indices, id: \.self) { i in
                                     let day = series[i]
@@ -406,11 +411,13 @@ struct UsageView: View {
                                     }
                                 }
                             }
+                            .padding(.leading, axisW)
                             Canvas { context, size in
                                 guard series.count > 1 else { return }
+                                let innerW = size.width - axisW * 2
                                 var path = Path()
                                 for (i, day) in series.enumerated() {
-                                    let x = size.width * (CGFloat(i) + 0.5) / CGFloat(series.count)
+                                    let x = axisW + innerW * (CGFloat(i) + 0.5) / CGFloat(series.count)
                                     let y = size.height * (1 - CGFloat(day.requests) / CGFloat(maxCalls))
                                     if i == 0 {
                                         path.move(to: CGPoint(x: x, y: y))
@@ -437,6 +444,7 @@ struct UsageView: View {
                                     .frame(width: cw)
                             }
                         }
+                        .padding(.leading, axisW)
                         .frame(height: labelH)
                     }
 

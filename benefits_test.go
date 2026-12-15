@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,11 +24,11 @@ func TestJDateFormats(t *testing.T) {
 		in   interface{}
 		want int64 // unix 秒；-1 = 期望零值
 	}{
-		{float64(1700000000), 1700000000},            // 秒
-		{float64(1700000000000), 1700000000},          // 毫秒
-		{"2026-09-14T08:00:00Z", -2},                  // RFC3339（只验非零）
-		{"2026-09-14 08:00:00", -2},                   // 空格格式
-		{"2026-09-14", -2},                            // 纯日期
+		{float64(1700000000), 1700000000},    // 秒
+		{float64(1700000000000), 1700000000}, // 毫秒
+		{"2026-09-14T08:00:00Z", -2},         // RFC3339（只验非零）
+		{"2026-09-14 08:00:00", -2},          // 空格格式
+		{"2026-09-14", -2},                   // 纯日期
 		{"", -1}, {float64(0), -1}, {nil, -1},
 	}
 	for _, c := range cases {
@@ -442,5 +443,75 @@ func TestBenefitConfigRoundtrip(t *testing.T) {
 	got2 := loadBenefitAutoConfig()
 	if got2.DailyHour != 9 || got2.RefreshIntervalMin != 10 {
 		t.Errorf("invalid values should fall back to defaults, got %+v", got2)
+	}
+}
+
+// TestLogKeyNamesFollowMacContract 守住跨平台日志的键名契约（2026-09-14）。
+//
+// Mac 端读日志走 JSONSerialization 直接查字典，大小写敏感且不认别名 ——
+// 一旦写成 accountID / atMS / rewardCredit，同一份文件在 Mac 版上一条都读不出来
+// （当时 checkin_logs.json 的 25 条签到记录在 Mac 上全部不可见）。
+// 因此契约是：写出用 Mac 命名，读入必须兼容旧命名。
+func TestLogKeyNamesFollowMacContract(t *testing.T) {
+	checkin, err := json.Marshal(CheckinOutcome{
+		AccountID: "u1", AccountName: "n1", Result: "success", Message: "m", AtMS: 1234,
+	})
+	if err != nil {
+		t.Fatalf("marshal checkin: %v", err)
+	}
+	for _, want := range []string{`"accountId"`, `"ts"`} {
+		if !strings.Contains(string(checkin), want) {
+			t.Errorf("checkin 写出缺少 %s：%s", want, checkin)
+		}
+	}
+	for _, banned := range []string{`"accountID"`, `"atMS"`} {
+		if strings.Contains(string(checkin), banned) {
+			t.Errorf("checkin 仍在写旧键名 %s：%s", banned, checkin)
+		}
+	}
+
+	travel, err := json.Marshal(TravelLogEntry{
+		AccountID: "u1", Action: "depart", State: "traveling", RewardCredit: 1.5, AtMS: 1234,
+	})
+	if err != nil {
+		t.Fatalf("marshal travel: %v", err)
+	}
+	for _, want := range []string{`"accountId"`, `"ts"`, `"reward"`} {
+		if !strings.Contains(string(travel), want) {
+			t.Errorf("travel 写出缺少 %s：%s", want, travel)
+		}
+	}
+	for _, banned := range []string{`"accountID"`, `"atMS"`, `"rewardCredit"`} {
+		if strings.Contains(string(travel), banned) {
+			t.Errorf("travel 仍在写旧键名 %s：%s", banned, travel)
+		}
+	}
+
+	// 旧键名（Windows 早期版本写入）必须仍能读出来
+	var legacyCheckin CheckinOutcome
+	legacyCheckinJSON := `{"accountID":"u2","accountName":"n2","result":"already","message":"mm","atMS":5678}`
+	if err := json.Unmarshal([]byte(legacyCheckinJSON), &legacyCheckin); err != nil {
+		t.Fatalf("unmarshal legacy checkin: %v", err)
+	}
+	if legacyCheckin.AccountID != "u2" || legacyCheckin.AtMS != 5678 {
+		t.Errorf("旧键名 checkin 未兼容：%+v", legacyCheckin)
+	}
+
+	var legacyTravel TravelLogEntry
+	legacyTravelJSON := `{"accountID":"u2","action":"claim","state":"arrived","rewardCredit":2.5,"atMS":5678}`
+	if err := json.Unmarshal([]byte(legacyTravelJSON), &legacyTravel); err != nil {
+		t.Fatalf("unmarshal legacy travel: %v", err)
+	}
+	if legacyTravel.AccountID != "u2" || legacyTravel.AtMS != 5678 || legacyTravel.RewardCredit != 2.5 {
+		t.Errorf("旧键名 travel 未兼容：%+v", legacyTravel)
+	}
+
+	// Mac 写的新键名同样要能读（两端互读的核心路径）
+	var newCheckin CheckinOutcome
+	if err := json.Unmarshal([]byte(`{"accountId":"u3","result":"success","ts":999}`), &newCheckin); err != nil {
+		t.Fatalf("unmarshal new checkin: %v", err)
+	}
+	if newCheckin.AccountID != "u3" || newCheckin.AtMS != 999 {
+		t.Errorf("新键名 checkin 读取异常：%+v", newCheckin)
 	}
 }

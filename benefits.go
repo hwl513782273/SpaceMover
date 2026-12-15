@@ -117,12 +117,39 @@ type CreditSummary struct {
 	SoonestPackName    string  `json:"soonestPackName"`
 }
 
+// CheckinOutcome 签到结果。
+//
+// JSON 键名以 Mac 版为准（accountId / ts）：Mac 端用 JSONSerialization 做字典查找，
+// 是大小写敏感且不认别名的，写成 accountID / atMS 会让 Mac 一条都读不出来
+// （2026-09-14 发现时 checkin_logs.json 里 25 条记录在 Mac 上全部不可见）。
+// 读侧用 UnmarshalJSON 兜住旧键名，写出统一走新键名。
 type CheckinOutcome struct {
-	AccountID   string `json:"accountID"`
+	AccountID   string `json:"accountId"`
 	AccountName string `json:"accountName"`
 	Result      string `json:"result"` // success | already | error | skipped
 	Message     string `json:"message"`
-	AtMS        int64  `json:"atMS"`
+	AtMS        int64  `json:"ts"`
+}
+
+// UnmarshalJSON 兼容旧键名（Windows 早期版本写下的 accountID / atMS）。
+func (o *CheckinOutcome) UnmarshalJSON(data []byte) error {
+	type plain CheckinOutcome
+	var raw struct {
+		*plain
+		LegacyAccountID string `json:"accountID"`
+		LegacyAtMS      int64  `json:"atMS"`
+	}
+	raw.plain = (*plain)(o)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if o.AccountID == "" {
+		o.AccountID = raw.LegacyAccountID
+	}
+	if o.AtMS == 0 {
+		o.AtMS = raw.LegacyAtMS
+	}
+	return nil
 }
 
 type TravelLocation struct {
@@ -151,16 +178,42 @@ type TravelCycleResult struct {
 	Message      string  `json:"message"`
 }
 
+// TravelLogEntry 旅行日志条目。键名同样以 Mac 版为准（accountId / ts / reward）。
 type TravelLogEntry struct {
-	AccountID    string  `json:"accountID"`
+	AccountID    string  `json:"accountId"`
 	AccountName  string  `json:"accountName"`
 	Action       string  `json:"action"`
 	State        string  `json:"state"`
-	RewardCredit float64 `json:"rewardCredit"`
+	RewardCredit float64 `json:"reward"`
 	Claimed      bool    `json:"claimed"`
 	Skip         string  `json:"skip"`
 	Message      string  `json:"message"`
-	AtMS         int64   `json:"atMS"`
+	AtMS         int64   `json:"ts"`
+}
+
+// UnmarshalJSON 兼容旧键名（accountID / rewardCredit / atMS）。
+func (e *TravelLogEntry) UnmarshalJSON(data []byte) error {
+	type plain TravelLogEntry
+	var raw struct {
+		*plain
+		LegacyAccountID    string  `json:"accountID"`
+		LegacyRewardCredit float64 `json:"rewardCredit"`
+		LegacyAtMS         int64   `json:"atMS"`
+	}
+	raw.plain = (*plain)(e)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if e.AccountID == "" {
+		e.AccountID = raw.LegacyAccountID
+	}
+	if e.RewardCredit == 0 {
+		e.RewardCredit = raw.LegacyRewardCredit
+	}
+	if e.AtMS == 0 {
+		e.AtMS = raw.LegacyAtMS
+	}
+	return nil
 }
 
 // title 短标签（对齐 Mac 端 TravelLogEntry.title）
